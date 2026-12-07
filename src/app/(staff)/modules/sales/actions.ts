@@ -5,6 +5,7 @@ import {
   approveDirectSaleCredit,
   completeDirectSaleHandover,
   confirmDirectSale,
+  checkGameCode,
   createDirectSaleDraft,
   recordDirectSalePayment,
 } from '@/lib/sales/direct-sale-server';
@@ -56,12 +57,24 @@ export async function createDirectSaleAction(_prev: SalesActionState, formData: 
       customerAddress: String(formData.get('customer_address') || ''),
       salesStaffName: String(formData.get('sales_staff_name') || ''),
       cashOffAmount: Number(formData.get('cash_off_amount') || 0),
+      discountCode: String(formData.get('discount_code') || '') || null,
+      discountCodePhone: String(formData.get('discount_code_phone') || '') || null,
       items,
     });
     if (result.success) revalidateSales();
     return { success: result.success, message: result.message, data: result.success ? result.data : undefined };
   } catch (error) {
     return fail(error instanceof Error ? error.message : 'Unable to create Direct Sale draft.');
+  }
+}
+
+export async function checkGameCodeAction(code: string, phone?: string | null): Promise<SalesActionState> {
+  if (!code.trim()) return fail('Type the game code, like EMT-4821.');
+  try {
+    const result = await checkGameCode(code, phone);
+    return { success: result.success, message: result.message, data: result.success ? result.data : undefined };
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : 'Unable to check the code.');
   }
 }
 

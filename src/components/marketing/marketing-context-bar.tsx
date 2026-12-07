@@ -17,6 +17,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/modules/marketing/invite': 'Invitations',
   '/modules/marketing/settings': 'Platform Settings',
   '/modules/marketing/spin-wheel': 'Spin Wheel Console',
+  '/modules/marketing/game': 'EmmyTechooooo! Game',
 };
 
 function titleFor(pathname: string): string {
