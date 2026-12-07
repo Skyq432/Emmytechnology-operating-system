@@ -24,27 +24,32 @@
 -- the function returns, and it can never outlive the transaction. Nobody can write that
 -- table directly.
 --
--- IMPORTANT before applying: staff_has_capability() and staff_stamp_transaction_location()
--- are redefined below from the repository's copies (20260911093030 and 20260912090855).
--- Compare both with the live definitions first (live-definitions.csv); if live differs,
--- carry the live body over and keep only the game branch added here.
+-- Nothing live is overwritten: the live staff_has_capability() is kept as
+-- staff_has_capability_base() and asked first; staff_stamp_transaction_location() is not
+-- changed (its ops_orders trigger only skips game stand sales); the lead source list keeps
+-- every value allowed today and adds 'event_game'.
 
 -- ---------------------------------------------------------------------------
 -- 1. Schema
 -- ---------------------------------------------------------------------------
 
-alter table public.leads drop constraint if exists leads_source_check;
-alter table public.leads
-  add constraint leads_source_check
-  check (source = any (array[
-    'whatsapp'::text,
-    'referral'::text,
-    'social'::text,
-    'direct'::text,
-    'website_cart'::text,
-    'website_quote'::text,
-    'event_game'::text
-  ]));
+-- Keep every source value allowed live today and add 'event_game'.
+do $$
+declare
+  v_def text;
+  v_vals text[];
+begin
+  select pg_get_constraintdef(oid) into v_def
+  from pg_constraint
+  where conname = 'leads_source_check' and conrelid = 'public.leads'::regclass;
+  if v_def is null or v_def like '%event_game%' then
+    return;
+  end if;
+  select array_agg(m[1]) into v_vals from regexp_matches(v_def, '''([^'']+)''', 'g') as m;
+  alter table public.leads drop constraint leads_source_check;
+  execute format('alter table public.leads add constraint leads_source_check check (source = any (%L::text[]))',
+                 array_append(v_vals, 'event_game'));
+end $$;
 
 alter table public.quiz_games
   add column if not exists event_location_id uuid references public.ops_locations(id) on delete set null,
@@ -154,20 +159,22 @@ as $$
   where txid = txid_current_if_assigned() and actor = auth.uid() and kind = p_kind;
 $$;
 
--- Repository body of 20260911093030 kept exactly; the game branch is only reached when the
--- normal role check says no.
+-- staff_has_capability: whatever is live today is kept, untouched, as
+-- staff_has_capability_base; the new staff_has_capability asks it first and only adds the
+-- game grants when the normal role check says no.
+do $$
+begin
+  if to_regprocedure('public.staff_has_capability_base(text)') is null then
+    alter function public.staff_has_capability(text) rename to staff_has_capability_base;
+  end if;
+end $$;
+revoke all on function public.staff_has_capability_base(text) from public, anon;
+grant execute on function public.staff_has_capability_base(text) to authenticated;
+
 create or replace function public.staff_has_capability(p_capability text)
 returns boolean language sql stable security definer set search_path to 'public' as $$
   select case
-    when coalesce((select case (select u.role from public.users u where u.id = auth.uid())
-      when 'super_admin' then p_capability = any (array['sales.read','sales.direct.manage','sales.order.manage','sales.payment.record','sales.quotation.manage','sales.return.manage','sales.credit.approve','sales.refund.manage','sales.document.void','sales.pricing.admin','sales.settings.manage','operations.read','operations.order.manage','operations.inventory.read','operations.inventory.manage','operations.transfer.manage','operations.repair.read','operations.repair.intake','operations.repair.technical','operations.repair.finance','operations.repair.handover','operations.supplier.manage','operations.website.manage'])
-      when 'admin' then p_capability = any (array['sales.read','sales.direct.manage','sales.order.manage','sales.payment.record','sales.quotation.manage','sales.return.manage','sales.credit.approve','sales.refund.manage','sales.document.void','sales.pricing.admin','sales.settings.manage','operations.read','operations.order.manage','operations.inventory.read','operations.inventory.manage','operations.transfer.manage','operations.repair.read','operations.repair.intake','operations.repair.technical','operations.repair.finance','operations.repair.handover','operations.supplier.manage','operations.website.manage'])
-      when 'growth_lead' then p_capability = any (array['sales.read','sales.direct.manage','sales.order.manage','sales.payment.record','sales.quotation.manage','sales.return.manage','operations.read','operations.order.manage','operations.inventory.read','operations.transfer.manage','operations.repair.read','operations.repair.intake','operations.repair.technical','operations.repair.finance','operations.repair.handover'])
-      when 'front_desk' then p_capability = any (array['sales.read','sales.direct.manage','sales.order.manage','sales.payment.record','operations.read','operations.order.manage','operations.inventory.read','operations.transfer.manage','operations.repair.read','operations.repair.intake','operations.repair.finance','operations.repair.handover'])
-      when 'operations_lead' then p_capability = any (array['sales.read','sales.direct.manage','sales.order.manage','sales.payment.record','operations.read','operations.order.manage','operations.inventory.read','operations.inventory.manage','operations.transfer.manage','operations.repair.read','operations.repair.intake','operations.repair.technical','operations.repair.finance','operations.repair.handover','operations.supplier.manage','operations.website.manage'])
-      when 'technician' then p_capability = any (array['sales.read','sales.direct.manage','operations.read','operations.inventory.read','operations.repair.read','operations.repair.technical'])
-      when 'sales_analyst' then p_capability = 'sales.read'
-      else false end), false) then true
+    when coalesce(public.staff_has_capability_base(p_capability), false) then true
     -- EmmyTechooooo! stand sale: Marketing staff record one sale through a game code.
     when p_capability = any (array['sales.direct.manage','sales.payment.record','sales.pricing.admin'])
          and public.game_elevation_active('stand_sale') then true
@@ -178,118 +185,51 @@ returns boolean language sql stable security definer set search_path to 'public'
     else false
   end;
 $$;
+revoke all on function public.staff_has_capability(text) from public, anon;
 grant execute on function public.staff_has_capability(text) to authenticated;
 
--- Repository body of 20260912090855 kept exactly, plus the stand-sale branch: the sale is
--- tagged to the game's event location instead of the staff member's default branch.
-create or replace function public.staff_stamp_transaction_location()
+-- Branch stamping: the live staff_stamp_transaction_location() is not changed. Its trigger on
+-- ops_orders is re-created to skip game stand sales only, and a separate trigger tags those
+-- sales to the game's event location.
+create or replace function public.game_stamp_stand_location()
 returns trigger
 language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
 declare
-  v_actor uuid := auth.uid();
-  v_role text;
+  v_game public.game_elevations;
   v_name text;
   v_email text;
-  v_default_location uuid;
-  v_requested_location uuid;
-  v_override_reason text;
-  v_location_valid boolean;
-  v_game public.game_elevations;
 begin
-  -- Service-role/system jobs have no auth.uid(). They remain able to insert
-  -- system-generated records without pretending a staff member handled them.
-  if v_actor is null then
-    return new;
+  select * into v_game from public.game_elevations e
+  where e.txid = txid_current_if_assigned() and e.actor = auth.uid() and e.kind = 'stand_sale';
+  if not found or v_game.location_id is null then
+    raise exception 'Stand sale location missing.';
   end if;
-
-  select u.role, u.name, u.email, u.default_location_id
-  into v_role, v_name, v_email, v_default_location
-  from public.users u
-  where u.id = v_actor;
-
-  if not found or not public.is_internal_staff_role(v_role) then
-    return new;
-  end if;
-
-  new.handled_by_user_id := v_actor;
-  new.handled_by_name := coalesce(nullif(btrim(v_name), ''), nullif(btrim(v_email), ''), v_actor::text);
-
-  -- EmmyTechooooo! stand sale: the sale belongs to the event location.
-  if tg_table_name = 'ops_orders' and public.game_elevation_active('stand_sale') then
-    select * into v_game from public.game_elevations e
-    where e.txid = txid_current_if_assigned() and e.actor = v_actor and e.kind = 'stand_sale';
-    if v_game.location_id is not null then
-      new.branch_location_id := v_game.location_id;
-      new.branch_location_overridden_by := v_actor;
-      new.branch_location_overridden_at := now();
-      new.branch_location_override_reason := v_game.reason;
-      return new;
-    end if;
-  end if;
-
-  v_requested_location := new.branch_location_id;
-  v_override_reason := nullif(btrim(new.branch_location_override_reason), '');
-
-  if v_default_location is not null then
-    select exists (
-      select 1
-      from public.ops_locations l
-      where l.id = v_default_location
-        and l.is_active = true
-        and l.location_type = 'store'
-    ) into v_location_valid;
-
-    if not v_location_valid then
-      raise exception 'Staff transaction requires an assigned default branch that is an active store location';
-    end if;
-  end if;
-
-  -- Normal staff never get to choose a branch per transaction. Their default
-  -- branch is the source of truth. Only Super Admin / Operations Lead can
-  -- deliberately override it, and the override must carry an audit reason.
-  if v_requested_location is not null
-     and v_requested_location is distinct from v_default_location then
-    if v_role not in ('super_admin', 'operations_lead') then
-      raise exception 'Only Super Admin or Operations Lead can override transaction branch';
-    end if;
-    if v_override_reason is null then
-      raise exception 'Branch override reason is required';
-    end if;
-
-    select exists (
-      select 1
-      from public.ops_locations l
-      where l.id = v_requested_location
-        and l.is_active = true
-        and l.location_type = 'store'
-    ) into v_location_valid;
-
-    if not v_location_valid then
-      raise exception 'Transaction branch must be an active store location';
-    end if;
-
-    new.branch_location_id := v_requested_location;
-    new.branch_location_overridden_by := v_actor;
-    new.branch_location_overridden_at := now();
-    new.branch_location_override_reason := v_override_reason;
-    return new;
-  end if;
-
-  if v_default_location is null then
-    raise exception 'Staff transaction requires an assigned default branch';
-  end if;
-
-  new.branch_location_id := v_default_location;
-  new.branch_location_overridden_by := null;
-  new.branch_location_override_reason := null;
-  new.branch_location_overridden_at := null;
+  select u.name, u.email into v_name, v_email from public.users u where u.id = auth.uid();
+  new.handled_by_user_id := auth.uid();
+  new.handled_by_name := coalesce(nullif(btrim(v_name), ''), nullif(btrim(v_email), ''), auth.uid()::text);
+  new.branch_location_id := v_game.location_id;
+  new.branch_location_overridden_by := auth.uid();
+  new.branch_location_overridden_at := now();
+  new.branch_location_override_reason := v_game.reason;
   return new;
 end;
 $$;
-revoke all on function public.staff_stamp_transaction_location() from public, anon, authenticated;
+revoke all on function public.game_stamp_stand_location() from public, anon, authenticated;
+
+drop trigger if exists staff_stamp_order_location on public.ops_orders;
+create trigger staff_stamp_order_location
+before insert on public.ops_orders
+for each row when (not public.game_elevation_active('stand_sale'))
+execute function public.staff_stamp_transaction_location();
+
+drop trigger if exists game_stamp_order_stand_location on public.ops_orders;
+create trigger game_stamp_order_stand_location
+before insert on public.ops_orders
+for each row when (public.game_elevation_active('stand_sale'))
+execute function public.game_stamp_stand_location();
 
 -- ---------------------------------------------------------------------------
 -- 3. CRM linking
@@ -1378,7 +1318,10 @@ $$;
 -- ---------------------------------------------------------------------------
 
 -- Internal helpers: nobody calls these directly.
-revoke all on function public.game_elevation_active(text) from public, anon, authenticated;
+-- Used in the ops_orders trigger conditions, which run as whoever inserts the order. It only
+-- tells the caller about their own current transaction.
+revoke all on function public.game_elevation_active(text) from public, anon;
+grant execute on function public.game_elevation_active(text) to authenticated, service_role;
 revoke all on function public.game_begin_elevation(text, uuid, uuid, uuid, text) from public, anon, authenticated;
 revoke all on function public.game_end_elevation(text) from public, anon, authenticated;
 revoke all on function public.game_identity_for_phone(text) from public, anon, authenticated;
