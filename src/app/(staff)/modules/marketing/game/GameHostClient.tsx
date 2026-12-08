@@ -23,6 +23,7 @@ import {
   Loader2,
   MessageCircle,
   MonitorPlay,
+  Pause,
   Pencil,
   Percent,
   Play,
@@ -30,6 +31,7 @@ import {
   RotateCcw,
   Search,
   Smartphone,
+  Square,
   Store,
   Target,
   Ticket,
@@ -40,12 +42,11 @@ import {
   Users,
   Zap,
 } from 'lucide-react';
-import { ServerClock, msUntil, useServerNow } from '@/lib/game/clock';
+import { ServerClock, useServerNow } from '@/lib/game/clock';
 import { EMMYTECH_ROUND_QUESTIONS, GAME_SITE_URL, HostAuthError, MAX_ROUNDS, downloadLeadsCsv, hostCall, parseQuestionText } from '@/lib/game/host-api';
 import {
   DEFAULT_ROUNDS,
-  FIRST_LEAD_SECONDS,
-  NEXT_LEAD_SECONDS,
+  DEFAULT_ROUND_SECONDS,
   OPTION_LETTERS,
   placeName,
   type ClaimInfo,
@@ -60,7 +61,7 @@ import {
 } from '@/lib/game/types';
 import { Backdrop, Wordmark } from './ui/Brand';
 import { ClaimSaleBox, CrmPanel, EventPanel } from './GameOsPanels';
-import { BoardStage, LobbyStage, PodiumStage, QuestionStage, ReadyStage, RevealStage, StageFrame } from './ui/Stage';
+import { BreakStage, LobbyStage, PodiumStage, RoundStage, StageFrame } from './ui/Stage';
 
 type View =
   | { name: 'games' }
@@ -237,7 +238,7 @@ function Games({
                   <button onClick={() => go({ name: 'room', gameId: g.id })}>{g.title}</button>
                 </h3>
                 <div className="qz-game-meta">
-                  <span className={`qz-chip qz-chip--${g.phase}`}>{g.phase === 'question' || g.phase === 'reveal' ? 'live' : g.phase}</span>
+                  <span className={`qz-chip qz-chip--${g.phase}`}>{g.phase === 'round' || g.phase === 'break' ? 'live' : g.phase}</span>
                   <span>PIN {g.pin}</span>
                   <span>{g.question_count} questions</span>
                   <span>{g.player_count} players</span>
@@ -332,6 +333,8 @@ function Editor({
   const [partner, setPartner] = useState('');
   const [maxPlayers, setMaxPlayers] = useState(1500);
   const [rounds, setRounds] = useState<string[]>(gameId ? [] : [...DEFAULT_ROUNDS]);
+  // Seconds on each round's clock, in round order.
+  const [roundSecs, setRoundSecs] = useState<number[]>([]);
   const [settings, setSettings] = useState<SettingsDraft>(emptySettings);
   const [questions, setQuestions] = useState<QuestionDraft[]>([]);
   const [loading, setLoading] = useState(!!gameId);
@@ -350,6 +353,7 @@ function Editor({
         setPartner(g.partner_name ?? '');
         setMaxPlayers(g.max_players);
         setRounds(g.rounds);
+        setRoundSecs(g.round_seconds ?? []);
         setSettings(settingsFrom(g.settings));
         setQuestions(g.questions.map(padOptions));
         setLocked(g.locked);
@@ -376,10 +380,14 @@ function Editor({
       return next;
     });
 
+  const secsFor = (r: number) => roundSecs[r] ?? DEFAULT_ROUND_SECONDS;
+  const setSecs = (r: number, secs: number) =>
+    setRoundSecs((xs) => Array.from({ length: Math.max(xs.length, r + 1) }, (_, k) => (k === r ? secs : (xs[k] ?? DEFAULT_ROUND_SECONDS))));
   const renameRound = (r: number, name: string) => setRounds((rs) => rs.map((x, k) => (k === r ? name : x)));
   const addRound = () => setRounds((rs) => (rs.length < MAX_ROUNDS ? [...rs, `Round ${rs.length + 1}`] : rs));
   const removeRound = (r: number) => {
     setRounds((rs) => rs.filter((_, k) => k !== r));
+    setRoundSecs((xs) => xs.filter((_, k) => k !== r));
     setQuestions((qs) => qs.map((q) => (q.round > r ? { ...q, round: q.round - 1 } : q)));
   };
 
@@ -439,6 +447,7 @@ function Editor({
           discount_stand: settings.discount_stand.trim() || null,
           discount_shop: settings.discount_shop.trim() || null,
           claim_days: settings.claim_days,
+          round_seconds: Array.from({ length: Math.max(cleanRounds.length, 1) }, (_, r) => secsFor(r)),
         },
       });
       onDone();
@@ -588,16 +597,23 @@ function Editor({
                 </button>
               )}
               {rounds.length === 0 && (
-                <button className="qz-btn qz-btn--small qz-btn--ghost" onClick={() => setRounds([...DEFAULT_ROUNDS])}>
+                <button className="qz-btn qz-btn--small qz-btn--ghost" onClick={() => (setRounds([...DEFAULT_ROUNDS]), setRoundSecs([]))}>
                   Use the 3 event rounds
                 </button>
               )}
             </div>
           </div>
           <p className="qz-hint" style={{ marginBottom: 12 }}>
-            Rounds are played in this order with one leaderboard. Each round opens with its title on the big screen and every phone.
+            Rounds are played in this order with one leaderboard. Each round has one clock: players answer its questions at their own
+            speed, and the round ends when everyone is done or the clock runs out. Then a 10-second break and the next round starts by
+            itself.
           </p>
-          {rounds.length === 0 && <p className="qz-hint">No rounds: the questions play as one list.</p>}
+          {rounds.length === 0 && (
+            <div className="qz-row">
+              <span className="qz-hint">No rounds: the questions play as one round with a clock of</span>
+              <RoundSecsSelect value={secsFor(0)} onChange={(v) => setSecs(0, v)} />
+            </div>
+          )}
           <div style={{ display: 'grid', gap: 8 }}>
             {rounds.map((name, r) => {
               const used = questions.filter((q) => q.round === r && q.prompt.trim()).length;
@@ -605,8 +621,10 @@ function Editor({
                 <div key={r} className="qz-row qz-round-edit">
                   <span className="qz-round-num">{r + 1}</span>
                   <input className="qz-input" maxLength={60} value={name} onChange={(e) => renameRound(r, e.target.value)} aria-label={`Round ${r + 1} name`} />
-                  <span className="qz-hint" style={{ minWidth: 92 }}>
+                  <RoundSecsSelect value={secsFor(r)} onChange={(v) => setSecs(r, v)} label={`Round ${r + 1} clock`} />
+                  <span className="qz-hint" style={{ minWidth: 150 }}>
                     {used} {used === 1 ? 'question' : 'questions'}
+                    {used > 0 ? ` · about ${Math.round(secsFor(r) / used)} s each` : ''}
                   </span>
                   <button
                     className="qz-icon-btn"
@@ -641,14 +659,13 @@ function Editor({
           {importOpen && (
             <div className="qz-qcard" style={{ marginBottom: 14 }}>
               <p className="qz-hint">
-                One question per block, a blank line between questions. Start answers with <code>-</code> and mark the right one with <code>*</code>. Add{' '}
-                <code>time: 15</code> to change the seconds (default 20). A line like <code># Round 2: The event</code> puts the questions under it in that
-                round.
+                One question per block, a blank line between questions. Start answers with <code>-</code> and mark the right one with <code>*</code>. A
+                line like <code># Round 2: The event</code> puts the questions under it in that round. Set each round&apos;s clock under Rounds.
               </p>
               <textarea
                 className="qz-input"
                 style={{ minHeight: 200, fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 14 }}
-                placeholder={'# Round 1: The CEO’s presentation\n\nWhat did the CEO say Emmytech will launch next year?\n- A school\n* A solar academy\n- A radio station\ntime: 20\n\n# Round 2: The event\n\nWho is hosting today’s event?\n* …\n- …'}
+                placeholder={'# Round 1: The CEO’s presentation\n\nWhat did the CEO say Emmytech will launch next year?\n- A school\n* A solar academy\n- A radio station\n\n# Round 2: The event\n\nWho is hosting today’s event?\n* …\n- …'}
                 value={importText}
                 onChange={(e) => setImportText(e.target.value)}
               />
@@ -695,13 +712,6 @@ function Editor({
                               ))}
                             </select>
                           )}
-                          <select className="qz-select" aria-label="Time limit" value={q.time_limit} onChange={(e) => update(i, { time_limit: Number(e.target.value) })}>
-                            {[10, 15, 20, 30, 45, 60, 90].map((sec) => (
-                              <option key={sec} value={sec}>
-                                {sec} seconds
-                              </option>
-                            ))}
-                          </select>
                           <button className="qz-icon-btn" aria-label="Move up" disabled={k === 0} onClick={() => move(i, -1)}>
                             <ArrowUp size={16} />
                           </button>
@@ -758,6 +768,21 @@ function Editor({
   );
 }
 
+const ROUND_SECONDS_CHOICES = [20, 30, 45, 60, 90, 120, 180];
+
+function RoundSecsSelect({ value, onChange, label = 'Round clock' }: { value: number; onChange: (v: number) => void; label?: string }) {
+  const choices = ROUND_SECONDS_CHOICES.includes(value) ? ROUND_SECONDS_CHOICES : [...ROUND_SECONDS_CHOICES, value].sort((a, b) => a - b);
+  return (
+    <select className="qz-select" aria-label={label} title={label} value={value} onChange={(e) => onChange(Number(e.target.value))}>
+      {choices.map((sec) => (
+        <option key={sec} value={sec}>
+          {sec < 60 ? `${sec} s` : sec % 60 ? `${Math.floor(sec / 60)} min ${sec % 60} s` : `${sec / 60} min`}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /* ------------------------------- presenter ------------------------------- */
 
 function Presenter({
@@ -774,20 +799,22 @@ function Presenter({
   const [live, setLive] = useState<HostLive | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [boardView, setBoardView] = useState(false);
-  const [confirm, setConfirm] = useState<'reset' | 'end' | null>(null);
+  const [confirm, setConfirm] = useState<'reset' | 'end' | 'end-round' | null>(null);
   const [qr, setQr] = useState<string | null>(null);
   const [origin, setOrigin] = useState('');
   const versionRef = useRef(-1);
-  const revealingFor = useRef<number | null>(null);
+  const linkedFor = useRef<string | null>(null);
   const now = useServerNow(clock, 100);
 
+  // The live poll carries the same version as the last broadcast with fresher counts, so equal versions are taken too.
   const applyState = useCallback((s: QuizState | null | undefined) => {
     if (!s || s.v < versionRef.current) return;
     versionRef.current = s.v;
     setState(s);
   }, []);
 
+  // The poll also moves the game on: rounds end when everyone is done or the clock runs out,
+  // breaks run into the next round.
   const poll = useCallback(async () => {
     try {
       const data = await hostCall<HostLive>('live', { p_game_id: gameId }, clock);
@@ -805,7 +832,7 @@ function Presenter({
     let timer: number | undefined;
     const loop = async () => {
       await poll();
-      if (!stopped) timer = window.setTimeout(loop, 1500);
+      if (!stopped) timer = window.setTimeout(loop, 1000);
     };
     void loop();
     return () => {
@@ -844,22 +871,13 @@ function Presenter({
     [gameId, clock, applyState, poll, onAuthError],
   );
 
-  // Back to the answer view whenever a new question starts.
-  useEffect(() => setBoardView(false), [state?.index, state?.phase]);
-
-  // Reveal automatically when the timer (plus the network grace) runs out, or when everyone has answered.
-  const answeredNow = live && state && live.state.index === state.index ? live.answered : 0;
-  const playerCount = live?.player_count ?? state?.player_count ?? 0;
+  // The last round ends by itself: start linking the players to the CRM straight away
+  // (the Game room finishes any left over).
   useEffect(() => {
-    if (!state || state.phase !== 'question' || busy) return;
-    if (revealingFor.current === state.v) return;
-    const timeUp = msUntil(state.ends_at, now) < -1600;
-    const allIn = playerCount > 0 && answeredNow >= playerCount && msUntil(state.started_at, now) < 0;
-    if (timeUp || allIn) {
-      revealingFor.current = state.v;
-      void act('reveal');
-    }
-  }, [state, now, busy, answeredNow, playerCount, act]);
+    if (state?.phase !== 'finished' || linkedFor.current === gameId) return;
+    linkedFor.current = gameId;
+    hostCall('link', { p_game_id: gameId, p_limit: 250 }).catch(() => undefined);
+  }, [state?.phase, gameId]);
 
   // Hide a rude or silly name from the big screen; the player keeps playing as "Player 1234".
   const hidePlayer = useCallback(
@@ -885,23 +903,23 @@ function Presenter({
     }
   }, [gameId, state]);
 
+  // The main button. During a round there is none: the round runs by itself, and a
+  // presentation clicker must never end it by accident.
   const primary = useMemo(() => {
     if (!state) return null;
-    const isLast = state.index + 1 >= state.total;
     switch (state.phase) {
       case 'lobby':
-        return { label: 'Start game', icon: <Play size={18} />, run: () => act('start', { p_index: 0, p_lead_seconds: FIRST_LEAD_SECONDS }) };
-      case 'question':
-        return { label: 'Reveal answer now', icon: <ChevronRight size={18} />, run: () => act('reveal') };
-      case 'reveal':
-        if (!boardView) return { label: 'Show leaderboard', icon: <Trophy size={18} />, run: async () => setBoardView(true) };
-        return isLast
-          ? { label: 'Final results', icon: <Trophy size={18} />, run: () => act('finish') }
-          : { label: 'Next question', icon: <ChevronRight size={18} />, run: () => act('start', { p_index: state.index + 1, p_lead_seconds: NEXT_LEAD_SECONDS }) };
+        return { label: 'Start game', icon: <Play size={18} />, run: () => act('start') };
+      case 'break':
+        return state.paused
+          ? { label: 'Carry on (10 s countdown)', icon: <Play size={18} />, run: () => act('pause', { p_pause: false }) }
+          : { label: `Start round ${state.round?.no ?? ''} now`, icon: <ChevronRight size={18} />, run: () => act('skip') };
       case 'finished':
         return { label: 'Download leads (CSV)', icon: <Download size={18} />, run: exportLeads };
+      default:
+        return null;
     }
-  }, [state, boardView, act, exportLeads]);
+  }, [state, act, exportLeads]);
 
   // Space, Enter, → or PageDown (presentation clickers) run the main action.
   useEffect(() => {
@@ -939,14 +957,13 @@ function Presenter({
     );
   }
 
+  const playerCount = live?.player_count ?? state.player_count ?? 0;
   const joinHost = GAME_SITE_URL.replace(/^https?:\/\//, '');
-  const opened = state.phase === 'question' && msUntil(state.started_at, now) <= 0;
   let body: React.ReactNode = null;
   if (state.phase === 'lobby')
     body = <LobbyStage state={state} joinHost={joinHost} qr={qr} players={live?.recent_players ?? []} count={playerCount} onHide={hidePlayer} />;
-  else if (state.phase === 'question' && state.question)
-    body = opened ? <QuestionStage state={state} now={now} answered={answeredNow} players={playerCount} /> : <ReadyStage state={state} now={now} />;
-  else if (state.phase === 'reveal' && state.question) body = boardView ? <BoardStage state={state} /> : <RevealStage state={state} />;
+  else if (state.phase === 'break' && state.round) body = <BreakStage state={state} now={now} />;
+  else if (state.phase === 'round' && state.round) body = <RoundStage state={state} now={now} />;
   else if (state.phase === 'finished') body = <PodiumStage state={state} />;
 
   const copyTv = async () => {
@@ -958,6 +975,18 @@ function Presenter({
       window.open(tvUrl, '_blank');
     }
   };
+
+  const confirmButton = (kind: 'reset' | 'end' | 'end-round', label: string, armed: string, run: () => void, icon?: React.ReactNode, title?: string) => (
+    <button
+      className={`qz-btn qz-btn--small ${confirm === kind ? 'qz-btn--danger' : 'qz-btn--ghost'}`}
+      onClick={() => (confirm === kind ? (setConfirm(null), run()) : setConfirm(kind))}
+      onBlur={() => setConfirm(null)}
+      disabled={busy}
+      title={title}
+    >
+      {icon} {confirm === kind ? armed : label}
+    </button>
+  );
 
   return (
     <StageFrame
@@ -980,27 +1009,16 @@ function Presenter({
             {error && <span className="qz-error-text">{error}</span>}
           </div>
           <div className="qz-controls-group">
-            {(state.phase === 'question' || state.phase === 'reveal') && (
-              <button
-                className={`qz-btn qz-btn--small ${confirm === 'end' ? 'qz-btn--danger' : 'qz-btn--ghost'}`}
-                onClick={() => (confirm === 'end' ? (setConfirm(null), act('finish')) : setConfirm('end'))}
-                onBlur={() => setConfirm(null)}
-                disabled={busy}
-              >
-                {confirm === 'end' ? 'Click again to end' : 'End game'}
+            {state.phase === 'break' && !state.paused && (
+              <button className="qz-btn qz-btn--small qz-btn--ghost" onClick={() => void act('pause', { p_pause: true })} disabled={busy} title="Hold the break, for a speech">
+                <Pause size={15} /> Pause
               </button>
             )}
-            {state.phase !== 'lobby' && (
-              <button
-                className={`qz-btn qz-btn--small ${confirm === 'reset' ? 'qz-btn--danger' : 'qz-btn--ghost'}`}
-                onClick={() => (confirm === 'reset' ? (setConfirm(null), act('reset', { p_remove_players: false })) : setConfirm('reset'))}
-                onBlur={() => setConfirm(null)}
-                disabled={busy}
-                title="Clears all answers and scores. Players stay joined."
-              >
-                <RotateCcw size={15} /> {confirm === 'reset' ? 'Click again: clear scores' : 'Reset'}
-              </button>
-            )}
+            {state.phase === 'round' &&
+              confirmButton('end-round', 'End round now', 'Click again to end the round', () => void act('skip'), <Square size={14} />, 'Stops the clock: unanswered questions score 0')}
+            {(state.phase === 'round' || state.phase === 'break') && confirmButton('end', 'End game', 'Click again to end', () => void act('finish'))}
+            {state.phase !== 'lobby' &&
+              confirmButton('reset', 'Reset', 'Click again: clear scores', () => void act('reset', { p_remove_players: false }), <RotateCcw size={15} />, 'Clears all answers and scores. Players stay joined.')}
             {primary && (
               <button className="qz-btn qz-btn--gold" onClick={() => void primary.run()} disabled={busy}>
                 {busy ? <Loader2 size={18} className="qz-spin" /> : primary.icon} {primary.label}
@@ -1366,7 +1384,7 @@ function GameRoom({ gameId, go, onAuthError }: { gameId: string; go: (v: View) =
   const tvUrl = `${GAME_SITE_URL}/play/tv?pin=${g.pin}`;
   const presenterUrl = `${origin}/modules/marketing/game?live=${g.id}`;
   const roundName = (r: number) => (g.rounds?.length ? g.rounds[r] ?? `Round ${r + 1}` : '–');
-  const phaseLabel = g.phase === 'question' || g.phase === 'reveal' ? 'live' : g.phase;
+  const phaseLabel = g.phase === 'round' || g.phase === 'break' ? 'live' : g.phase;
 
   return (
     <main className="qz-console">
@@ -1383,7 +1401,7 @@ function GameRoom({ gameId, go, onAuthError }: { gameId: string; go: (v: View) =
           <p className="qz-hint">
             {g.partner ? `With ${g.partner} · ` : ''}
             {data.questions.length} questions · created {new Date(g.created_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
-            {g.phase === 'question' || g.phase === 'reveal' ? ` · playing question ${g.current_index + 1}` : ''}
+            {g.phase === 'round' || g.phase === 'break' ? ' · game in play' : ''}
           </p>
         </div>
         <div className="qz-row">

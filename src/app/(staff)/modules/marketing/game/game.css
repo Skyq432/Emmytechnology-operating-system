@@ -898,3 +898,51 @@ body:has(.qz-root) .site-header, body:has(.qz-root) .site-footer { display: none
 }
 .qz-os-modal p { display: block; }
 .qz-link { display: inline-flex; align-items: center; gap: 4px; }
+
+/* ================================================================== */
+/* Round play (2026-12-08): self-paced rounds, green/red answers,      */
+/* round summaries and the sliding live leaderboard.                   */
+/* ================================================================== */
+.qz-chip--break, .qz-chip--round { --tone: var(--gold-dark); --tone-50: var(--amber-50); }
+.qz-score-pill { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; padding: 2px 8px; border-radius: 999px; background: var(--blue-50); color: var(--primary); font-weight: 800; }
+
+/* Answers: while sending and while the result shows, the buttons stay put (not greyed out). */
+:where(.qz-root) .qz-answer:disabled { opacity: 1; cursor: default; }
+.qz-answer--picked:not(.qz-answer--right):not(.qz-answer--wrong) { border-color: var(--tone) !important; background: var(--tone-100); }
+.qz-answer--right { --tone: var(--green); --tone-50: var(--green-50); --tone-100: #86efac; background: var(--green) !important; border-color: var(--green) !important; color: #fff !important; box-shadow: 0 0 0 3px #bbf7d0, 0 10px 24px -10px var(--green); animation: qz-pop 0.3s var(--spring) both; }
+.qz-answer--wrong { --tone: var(--red); --tone-50: var(--red-50); --tone-100: #fca5a5; background: var(--red-50) !important; border-color: #fca5a5 !important; color: #991b1b !important; animation: none; }
+.qz-answer--wrong.qz-answer--picked { background: var(--red) !important; border-color: var(--red) !important; color: #fff !important; box-shadow: 0 0 0 3px #fecaca; }
+.qz-answer--right .qz-iconchip, .qz-answer--wrong.qz-answer--picked .qz-iconchip { background: #fff; color: var(--tone); box-shadow: none; }
+.qz-flash-chip { justify-self: center; align-self: center; animation: qz-pop 0.3s var(--spring) both; }
+
+/* Phone: how the last round went, shown during the break. */
+.qz-roundsum { display: grid; justify-items: center; gap: 4px; width: 100%; max-width: 340px; padding: 14px 18px; border-radius: 20px; background: rgba(255, 255, 255, 0.14); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28); text-align: center; animation: qz-pop 0.4s var(--ease) both; }
+.qz-roundsum-kicker { font-size: 12px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--gold); }
+.qz-roundsum b { font-size: 20px; font-weight: 800; letter-spacing: -0.02em; }
+.qz-roundsum span { font-size: 14px; opacity: 0.92; }
+.qz-roundsum strong { color: var(--gold); }
+
+/* Big screen: break and round. */
+.qz-break-done { font-size: clamp(14px, 1.2vw, 20px); height: auto; padding: 8px 16px; }
+.qz-break-paused { font-size: clamp(18px, 1.8vw, 30px); height: auto; padding: 12px 24px; gap: 10px; }
+.qz-round-stage { justify-content: flex-start; }
+.qz-round-stage .qz-live { --row-h: clamp(34px, 4.4vh, 56px); --row-gap: clamp(5px, 0.7vh, 8px); }
+.qz-round-stage .qz-live-row { font-size: clamp(15px, 1.25vw, 24px); }
+.qz-live .qz-board-rank { height: calc(var(--row-h) - 10px); }
+.qz-round-stage .qz-ring { width: clamp(90px, 8vw, 140px); height: clamp(90px, 8vw, 140px); }
+
+/* The live leaderboard: rows sit in a fixed order in the page and slide to their place. */
+.qz-live { --row-h: clamp(40px, 5.6vh, 64px); --row-gap: clamp(6px, 0.9vh, 10px); --row-step: calc(var(--row-h) + var(--row-gap)); position: relative; width: min(100%, 1100px); height: calc(var(--rows) * var(--row-step) - var(--row-gap)); margin: 0 auto; }
+.qz-live--compact { --row-h: clamp(32px, 4vh, 46px); --row-gap: 6px; width: 100%; }
+.qz-live-row { position: absolute; top: 0; left: 0; right: 0; height: var(--row-h); display: grid; grid-template-columns: clamp(40px, 3.6vw, 64px) 1fr auto auto; align-items: center; gap: 14px; padding: 0 clamp(12px, 1.4vw, 24px) 0 clamp(8px, 0.7vw, 12px); border-radius: 16px; background: #fff; color: var(--ink); box-shadow: var(--shadow-card); font-size: clamp(16px, 1.4vw, 27px); font-weight: 700; transition: transform 0.7s var(--ease), box-shadow 0.4s; will-change: transform; }
+.qz-live--compact .qz-live-row { grid-template-columns: clamp(30px, 2.6vw, 44px) 1fr auto auto; gap: 10px; border-radius: 12px; font-size: clamp(14px, 1.1vw, 20px); padding: 0 12px 0 6px; }
+.qz-live--compact .qz-board-rank { height: clamp(24px, 2.2vw, 34px); border-radius: 9px; }
+.qz-live-row--top1 .qz-board-rank { background: var(--gold); color: var(--ink); }
+.qz-live-row--top2 .qz-board-rank { background: var(--blue-100); color: var(--primary); }
+.qz-live-row--top3 .qz-board-rank { background: var(--violet-100); color: var(--violet); }
+.qz-live-row--up { z-index: 2; box-shadow: 0 0 0 3px var(--gold), 0 14px 30px -12px rgba(1, 13, 61, 0.45); }
+.qz-live-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qz-live-move { padding: 3px 10px; border-radius: 999px; background: var(--green-50); color: var(--green); font-family: var(--mono); font-size: 0.7em; font-weight: 800; animation: qz-pop 0.3s var(--spring) both; }
+.qz-live-move--down { background: var(--red-50); color: var(--red); }
+.qz-live-move--new { background: var(--amber-50); color: var(--gold-dark); }
+@media (prefers-reduced-motion: reduce) { .qz-live-row { transition: none; } }

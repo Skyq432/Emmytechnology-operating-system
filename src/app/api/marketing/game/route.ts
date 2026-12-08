@@ -27,8 +27,10 @@ const actions: Record<string, Entry> = {
     params: ["p_game_id", "p_title", "p_partner_name", "p_questions", "p_max_players", "p_rounds", "p_settings"],
     as: "service",
   },
-  start: { rpc: "quiz_host_start_question", params: ["p_game_id", "p_index", "p_lead_seconds"], as: "service" },
-  reveal: { rpc: "quiz_host_reveal", params: ["p_game_id"], as: "service" },
+  // Round play: start round 1; skip = end the round now / start the next round now; pause holds a break.
+  start: { rpc: "quiz_host_start_game", params: ["p_game_id"], as: "service" },
+  skip: { rpc: "quiz_host_skip", params: ["p_game_id"], as: "service" },
+  pause: { rpc: "quiz_host_pause", params: ["p_game_id", "p_pause"], as: "service" },
   finish: { rpc: "quiz_host_finish", params: ["p_game_id"], as: "service" },
   reset: { rpc: "quiz_host_reset", params: ["p_game_id", "p_remove_players"], as: "service" },
   live: { rpc: "quiz_host_live", params: ["p_game_id"], as: "service" },
