@@ -92,6 +92,10 @@ export async function createDirectSaleDraft(input: {
   customerAddress?: string | null;
   salesStaffName?: string | null;
   cashOffAmount?: number;
+  /** Optional EmmyTechooooo! game code (EMT-1234). */
+  discountCode?: string | null;
+  /** Phone the code was played with, only needed when two games share a code. */
+  discountCodePhone?: string | null;
   items: Array<{
     inventoryItemId?: string | null;
     inventoryUnitId?: string | null;
@@ -110,6 +114,17 @@ export async function createDirectSaleDraft(input: {
   }>;
 }) {
   const { supabase } = await requireSalesActor();
+  const discountCode = input.discountCode?.trim() || '';
+  if (discountCode) {
+    // EmmyTechooooo! game code: the database prices every line from the product list with the
+    // game's shop discount and marks the code used, so it cannot be applied twice.
+    if (Number(input.cashOffAmount || 0) > 0) {
+      return { success: false as const, message: 'A game code and Cash-Off cannot be used on the same sale. Remove one of them.' };
+    }
+    if (input.items.some((item) => !item.inventoryItemId)) {
+      return { success: false as const, message: 'Game codes work on stock items only. Remove the service lines or the code.' };
+    }
+  }
   const identityId = await resolveOrCreateSalesIdentity({
     existingIdentityId: input.existingIdentityId,
     name: input.customerName,
@@ -117,6 +132,28 @@ export async function createDirectSaleDraft(input: {
     email: input.customerEmail,
     address: input.customerAddress,
   });
+
+  if (discountCode) {
+    const { data, error } = await supabase.rpc('game_create_code_sale_draft', {
+      p_code: discountCode,
+      p_phone: input.discountCodePhone || input.customerPhone || null,
+      p_identity_id: identityId,
+      p_customer_name: input.customerName ?? null,
+      p_customer_phone: input.customerPhone ?? null,
+      p_customer_email: input.customerEmail ?? null,
+      p_items: input.items.map((item) => ({
+        inventory_item_id: item.inventoryItemId ?? '',
+        inventory_unit_id: item.inventoryUnitId ?? '',
+        source_location_id: item.sourceLocationId ?? '',
+        quantity: item.quantity,
+      })),
+      p_sales_staff_name: input.salesStaffName ?? null,
+    });
+    if (error) return { success: false as const, message: error.message };
+    const result = data as { order_id: string; claim_code: string; percent: number };
+    const checkout = await getDirectSaleCheckoutSnapshot(supabase, result.order_id);
+    return { success: true as const, message: `Direct Sale draft created with game code ${result.claim_code} (${Number(result.percent)}% off)`, data: checkout };
+  }
 
   const { data, error } = await supabase.rpc('sales_create_direct_sale_draft_with_cash_off', {
     p_identity_id: identityId,
@@ -220,4 +257,24 @@ export async function completeDirectSaleHandover(orderId: string) {
   const { error } = await supabase.rpc('sales_complete_direct_sale_handover', { p_order_id: orderId });
   if (error) return { success: false as const, message: error.message };
   return { success: true as const, message: 'Direct Sale handover completed', data: await getDirectSaleCheckoutSnapshot(supabase, orderId) };
+}
+
+export type GameCodeCheck = {
+  player_id: string;
+  claim_code: string;
+  name: string;
+  phone: string;
+  game_title: string;
+  percent: number | null;
+  expires_at: string;
+  usable: boolean;
+  problem: string | null;
+};
+
+/** Looks up an EmmyTechooooo! game code for the Direct Sale form. Changes nothing. */
+export async function checkGameCode(code: string, phone?: string | null) {
+  const { supabase } = await requireSalesActor();
+  const { data, error } = await supabase.rpc('game_check_code', { p_code: code, p_phone: phone || null });
+  if (error) return { success: false as const, message: error.message };
+  return { success: true as const, message: 'Code found', data: data as GameCodeCheck };
 }

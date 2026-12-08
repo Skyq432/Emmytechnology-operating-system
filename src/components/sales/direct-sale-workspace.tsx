@@ -1,15 +1,16 @@
 'use client';
 
-import { useActionState, useMemo, useState } from 'react';
+import { useActionState, useMemo, useState, useTransition } from 'react';
 import {
   approveCreditAction,
+  checkGameCodeAction,
   completeHandoverAction,
   confirmDirectSaleAction,
   createDirectSaleAction,
   recordSalesPaymentAction,
   type SalesActionState,
 } from '@/app/(staff)/modules/sales/actions';
-import type { DirectSaleCheckoutSnapshot } from '@/lib/sales/direct-sale-server';
+import type { DirectSaleCheckoutSnapshot, GameCodeCheck } from '@/lib/sales/direct-sale-server';
 import type { OperationsIdentitySummary } from '@/lib/operations/types';
 import { IdentityPicker } from '@/components/shared/identity-picker';
 import { ProductPicker } from '@/components/shared/product-picker';
@@ -175,15 +176,44 @@ export function DirectSaleWorkspace({ inventory, availability, units, actor }: {
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
   const [cashOffAmount, setCashOffAmount] = useState(0);
+  const [codeInput, setCodeInput] = useState('');
+  const [gameCode, setGameCode] = useState<GameCodeCheck | null>(null);
+  const [codeMessage, setCodeMessage] = useState('');
+  const [checkingCode, startCodeCheck] = useTransition();
 
   const selectedItem = inventory.find((item) => item.id === selectedItemId);
   const serviceSpecFields = useMemo(() => getRelevantSpecFields(serviceType), [serviceType]);
   const itemUnits = useMemo(() => units.filter((unit) => unit.inventory_item_id === selectedItemId), [units, selectedItemId]);
   const itemAvailability = useMemo(() => availability.filter((row) => row.inventory_item_id === selectedItemId && Number(row.available) > 0), [availability, selectedItemId]);
   const total = lines.reduce((sum, line) => sum + Number(line.finalUnitPrice || 0) * line.quantity, 0);
-  const cashOffLimit = Math.max(0, Math.min(Number(selectedIdentity?.cash_off_balance || 0), total));
+  // A usable game code prices every stock line at the standard price less the game's shop discount.
+  const codePercent = gameCode?.usable ? Number(gameCode.percent || 0) : 0;
+  const codeTotal = lines.reduce((sum, line) => sum + Math.round(Number(line.listPrice || line.finalUnitPrice || 0) * (1 - codePercent / 100)) * line.quantity, 0);
+  const codeBlocked = Boolean(gameCode?.usable) && lines.some((line) => !line.inventoryItemId);
+  const cashOffLimit = gameCode?.usable ? 0 : Math.max(0, Math.min(Number(selectedIdentity?.cash_off_balance || 0), total));
   const appliedCashOff = Math.min(cashOffAmount, cashOffLimit);
-  const amountPayable = Math.max(total - appliedCashOff, 0);
+  const amountPayable = gameCode?.usable ? codeTotal : Math.max(total - appliedCashOff, 0);
+
+  function checkCode() {
+    const code = codeInput.trim();
+    if (!code) return;
+    startCodeCheck(async () => {
+      const result = await checkGameCodeAction(code, customerPhone);
+      if (result.success && result.data) {
+        const found = result.data as GameCodeCheck;
+        setGameCode(found);
+        setCodeMessage('');
+        if (found.usable) setCashOffAmount(0);
+      } else {
+        setGameCode(null);
+        setCodeMessage(result.message);
+      }
+    });
+  }
+
+  function clearCode() {
+    setGameCode(null); setCodeInput(''); setCodeMessage('');
+  }
   const standardPrice = Number(selectedItem?.default_selling_price || 0);
   const productDiscount = Math.min(100, Math.max(0, Number(selectedItem?.salesperson_discount_limit_percent ?? actor.discountLimitPercent ?? 0)));
   const discountFloor = standardPrice > 0 ? standardPrice * (1 - productDiscount / 100) : 0;
@@ -327,11 +357,31 @@ export function DirectSaleWorkspace({ inventory, availability, units, actor }: {
           <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
             <div className="flex flex-wrap items-center justify-between gap-3"><div><div className="text-sm font-black text-emerald-900">Customer Cash-Off</div><div className="mt-1 text-xs text-emerald-700">Available {money(Number(selectedIdentity?.cash_off_balance || 0))}. Nothing is debited until you confirm this sale.</div></div><div className="text-right text-xs text-slate-500">Gross {money(total)}<br/><b className="text-emerald-800">Payable {money(amountPayable)}</b></div></div>
             <Input name="cash_off_amount" type="number" min="0" max={cashOffLimit} value={cashOffAmount || ''} disabled={!selectedIdentity || cashOffLimit <= 0} onChange={(event) => setCashOffAmount(Math.max(0, Math.min(Number(event.target.value || 0), cashOffLimit)))} placeholder="Cash-Off to use" className="mt-3 border-emerald-200" />
+            {gameCode?.usable ? <div className="mt-2 text-xs text-emerald-700">Cash-Off is off while a game code is applied.</div> : null}
+          </div>
+
+          <div className="mt-3 rounded-xl border border-blue-200 bg-blue-50/50 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3"><div><div className="text-sm font-black text-emmy-primary">EmmyTechooooo! discount code <span className="font-semibold text-slate-400">(optional)</span></div><div className="mt-1 text-xs text-slate-500">From the game. One use only; the code&apos;s discount replaces any agreed price on stock lines.</div></div>{gameCode ? <button type="button" onClick={clearCode} className="text-xs font-bold text-emmy-primary">Remove code</button> : null}</div>
+            {!gameCode ? <div className="mt-3 flex gap-2">
+              <Input value={codeInput} onChange={(event) => setCodeInput(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); checkCode(); } }} placeholder="EMT-4821" className="border-blue-200 uppercase" />
+              <Button type="button" variant="outline" onClick={checkCode} disabled={checkingCode || !codeInput.trim()}>{checkingCode ? 'Checking…' : 'Check'}</Button>
+            </div> : <div className={cn('mt-3 rounded-lg border p-3 text-xs', gameCode.usable ? 'border-blue-200 bg-white' : 'border-amber-300 bg-amber-50')}>
+              <div className="font-black text-slate-900">{gameCode.claim_code} · {gameCode.name} · {gameCode.game_title}</div>
+              {gameCode.usable
+                ? <div className="mt-1 text-slate-600"><b className="text-emmy-primary">{Number(gameCode.percent)}% off</b> stock items · valid until {new Date(gameCode.expires_at).toLocaleDateString('en-NG', { day: 'numeric', month: 'short' })}{lines.length ? <> · Payable with code <b className="text-emmy-primary">{money(codeTotal)}</b></> : null}</div>
+                : <div className="mt-1 font-bold text-amber-800">Can&apos;t be used: {gameCode.problem}</div>}
+              {codeBlocked ? <div className="mt-1 font-bold text-amber-800">Game codes work on stock items only. Remove the service lines.</div> : null}
+            </div>}
+            {codeMessage ? <div className="mt-2 text-xs font-bold text-rose-700">{codeMessage}</div> : null}
+            {gameCode?.usable ? <>
+              <input type="hidden" name="discount_code" value={gameCode.claim_code} />
+              <input type="hidden" name="discount_code_phone" value={gameCode.phone} />
+            </> : null}
           </div>
 
           <input type="hidden" name="items_json" value={JSON.stringify(lines.map(({ key: _key, ...line }) => line))} />
           <ActionResult state={state} className="mt-4" />
-          <Button type="submit" size="lg" disabled={pending || !lines.length} className="mt-4 w-full">{pending ? 'Creating…' : 'Create Direct Sale Draft'}</Button>
+          <Button type="submit" size="lg" disabled={pending || !lines.length || codeBlocked || (gameCode !== null && !gameCode.usable)} className="mt-4 w-full">{pending ? 'Creating…' : 'Create Direct Sale Draft'}</Button>
         </section>
       </form>
       </> : null}

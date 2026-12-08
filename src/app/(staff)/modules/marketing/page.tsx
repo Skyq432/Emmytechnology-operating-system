@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { ArrowRight, BadgeDollarSign, Gift, Mail, Megaphone, MessageCircle, MousePointerClick, Share2, Smartphone, Trophy, UserCheck, Users } from 'lucide-react';
+import { ArrowRight, BadgeDollarSign, Gamepad2, Gift, Mail, Megaphone, MessageCircle, MousePointerClick, Share2, Smartphone, Trophy, UserCheck, Users } from 'lucide-react';
 import { createClient } from '@/lib/supabase-server';
 import { getReportingRange, type ReportingRange } from '@/lib/reporting-period';
 import { getServerReportingRange } from '@/lib/reporting-period-server';
@@ -7,6 +7,7 @@ import { getServerReportingRange } from '@/lib/reporting-period-server';
 const solutions = [
   { name: 'Ambassador', slug: 'ambassador', description: 'Ambassadors, referrals, leads, conversions, payouts and performance.', icon: Users, active: true, tone: 'bg-blue-50 text-emmy-primary' },
   { name: 'Spin Wheel', slug: 'spin-wheel', description: 'Games, prizes, players, referral rewards, rules and cash-outs.', icon: Gift, active: true, tone: 'bg-amber-50 text-amber-600' },
+  { name: 'EmmyTechooooo! Game', slug: 'game', description: 'Live event game: players, leads, prizes, stand sales and event stock.', icon: Gamepad2, active: true, tone: 'bg-blue-50 text-emmy-primary' },
   { name: 'Social Media', slug: 'social-media', description: 'Content planning, publishing, engagement and channel performance.', icon: Share2, active: false, tone: 'bg-violet-50 text-violet-600' },
   { name: 'Campaigns', slug: 'campaigns', description: 'Plan, launch, monitor and evaluate marketing campaigns.', icon: Megaphone, active: false, tone: 'bg-orange-50 text-orange-600' },
   { name: 'SMS', slug: 'sms', description: 'Audience lists, scheduled messages and delivery reporting.', icon: Smartphone, active: false, tone: 'bg-cyan-50 text-cyan-600' },
@@ -65,7 +66,7 @@ export default async function MarketingHubPage() {
       </section>
 
       <section>
-        <div className="mb-3"><h3 className="text-lg font-bold text-slate-950">Marketing solutions</h3><p className="mt-1 text-xs text-slate-500">Ambassador and Spin Wheel are available now; more solutions will be added over time.</p></div>
+        <div className="mb-3"><h3 className="text-lg font-bold text-slate-950">Marketing solutions</h3><p className="mt-1 text-xs text-slate-500">Ambassador, Spin Wheel and the EmmyTechooooo! game are available now; more solutions will be added over time.</p></div>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {solutions.map((solution) => { const Icon = solution.icon; return (
             <Link key={solution.slug} href={`/modules/marketing/${solution.slug}`} className="group flex min-h-56 flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md">
