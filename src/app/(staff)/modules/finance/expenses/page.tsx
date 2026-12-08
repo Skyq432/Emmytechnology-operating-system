@@ -1,4 +1,5 @@
 // [MERGE] Finance · Expenses: spending, petty cash approval, categories.
+import Link from 'next/link';
 import { StatGrid, StatTile } from '@/components/ui/stat-tile';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { BreakdownCard } from '@/components/finance/breakdown';
@@ -101,6 +102,9 @@ export default async function FinanceExpensesPage({ searchParams }: { searchPara
         <Note>Front Desk, Technicians and Operations Leads log what they spend from their branch cash drawer under Petty cash, with a receipt photo. It appears above for an admin to approve or reject. Staff only see their own entries, never totals.</Note>
       </div>
 
+      {manage && active.length === 0 ? (
+        <Note>Before you can record an expense, add the account the money is paid from (bank, POS, cash drawer…). <Link href="/modules/finance/accounts" className="font-bold text-emmy-primary underline">Add an account →</Link></Note>
+      ) : null}
       {manage ? (
         <Forms>
           <FormCard title="Record an expense" hint="Money EmmyTech spent. Recorded by an admin, so it counts straight away." action={addExpenseAction} back={back} submit="Save expense">

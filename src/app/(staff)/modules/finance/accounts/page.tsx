@@ -58,39 +58,8 @@ export default async function FinanceAccountsPage({ searchParams }: { searchPara
             <div className="mt-1 text-xs text-slate-500">{[a.provider, a.last4 ? `••${a.last4}` : null, a.branch_name ?? 'Company-wide'].filter(Boolean).join(' · ')}</div>
           </a>
         ))}
-        {overview.accounts.length === 0 ? <Card className="p-6 text-sm text-slate-500">No accounts yet. Add EmmyTech&apos;s first account below.</Card> : null}
+        {overview.accounts.length === 0 ? <Card className="p-6 text-sm text-slate-500">No accounts yet. Add EmmyTech&apos;s first account in the form below.</Card> : null}
       </div>
-
-      {overview.unassigned.length > 0 ? (
-        <Section title="Money not placed in an account" sub="Split or “Other” payments, or a branch with no default account. Say which account it went into so balances are right.">
-          <Table>
-            <TableHeader><TableRow><TableHead>Date</TableHead><TableHead>What</TableHead><TableHead className="text-right">Amount</TableHead><TableHead>Account</TableHead></TableRow></TableHeader>
-            <TableBody>
-              {overview.unassigned.map((u) => (
-                <TableRow key={`${u.source_type}-${u.source_id}`}>
-                  <TableCell className="whitespace-nowrap text-slate-500">{formatDay(u.day)}</TableCell>
-                  <TableCell>{u.label}</TableCell>
-                  <TableCell className={`text-right font-[family-name:var(--font-mono)] font-bold ${u.amount < 0 ? 'text-red-600' : ''}`}>{naira(u.amount)}</TableCell>
-                  <TableCell>
-                    {manage ? (
-                      <form action={assignPaymentAccountAction} className="flex gap-2">
-                        <input type="hidden" name="_back" value={back} />
-                        <input type="hidden" name="source_type" value={u.source_type} />
-                        <input type="hidden" name="source_id" value={u.source_id} />
-                        <select name="account" required className={`${financeFieldClass} h-8 text-xs`} defaultValue="">
-                          <option value="" disabled>Choose account…</option>
-                          {active.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                        </select>
-                        <button type="submit" className="h-8 rounded-lg bg-emmy-primary px-3 text-xs font-bold text-white">Place</button>
-                      </form>
-                    ) : <span className="text-amber-700">Not placed</span>}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Section>
-      ) : null}
 
       {manage ? (
         <Forms>
@@ -145,6 +114,37 @@ export default async function FinanceAccountsPage({ searchParams }: { searchPara
             </div>
           </Card>
         </Forms>
+      ) : null}
+
+      {overview.unassigned.length > 0 ? (
+        <Section title="Money not placed in an account" sub="Split or “Other” payments, or a branch with no default account. Say which account it went into so balances are right.">
+          <Table>
+            <TableHeader><TableRow><TableHead>Date</TableHead><TableHead>What</TableHead><TableHead className="text-right">Amount</TableHead><TableHead>Account</TableHead></TableRow></TableHeader>
+            <TableBody>
+              {overview.unassigned.map((u) => (
+                <TableRow key={`${u.source_type}-${u.source_id}`}>
+                  <TableCell className="whitespace-nowrap text-slate-500">{formatDay(u.day)}</TableCell>
+                  <TableCell>{u.label}</TableCell>
+                  <TableCell className={`text-right font-[family-name:var(--font-mono)] font-bold ${u.amount < 0 ? 'text-red-600' : ''}`}>{naira(u.amount)}</TableCell>
+                  <TableCell>
+                    {manage ? (
+                      <form action={assignPaymentAccountAction} className="flex gap-2">
+                        <input type="hidden" name="_back" value={back} />
+                        <input type="hidden" name="source_type" value={u.source_type} />
+                        <input type="hidden" name="source_id" value={u.source_id} />
+                        <select name="account" required className={`${financeFieldClass} h-8 text-xs`} defaultValue="">
+                          <option value="" disabled>Choose account…</option>
+                          {active.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                        </select>
+                        <button type="submit" className="h-8 rounded-lg bg-emmy-primary px-3 text-xs font-bold text-white">Place</button>
+                      </form>
+                    ) : <span className="text-amber-700">Not placed</span>}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Section>
       ) : null}
 
       <Section title="Default accounts" sub="Where a payment lands when staff record it, by branch and method. A branch rule wins over an “any branch” rule.">
