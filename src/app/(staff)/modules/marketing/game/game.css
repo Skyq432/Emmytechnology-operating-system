@@ -774,7 +774,7 @@ button.qz-name:hover { background: var(--blue-50); }
 }
 
 /* The game covers the screen; stop the site page underneath from scrolling on phones. */
-html:has(.qz-root), body:has(.qz-root) { overflow: hidden; }
+html:has(.qz-root:not(.qz-in-os)), body:has(.qz-root:not(.qz-in-os)) { overflow: hidden; }
 
 
 
