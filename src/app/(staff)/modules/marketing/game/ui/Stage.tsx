@@ -1,9 +1,12 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { Check, EyeOff, Gift, Layers, Trophy, Users } from 'lucide-react';
+/* eslint-disable react-hooks/set-state-in-effect --
+   LiveBoard notes who moved up or down when new standings arrive, then clears the tags. */
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { EyeOff, Gift, Layers, Pause, Trophy } from 'lucide-react';
 import { msUntil } from '@/lib/game/clock';
-import { FIRST_LEAD_SECONDS, OPTION_LETTERS, SHOUT_ENDS_AT_MS, placeName, type QuizState } from '@/lib/game/types';
+import { FIRST_BREAK_SECONDS, SHOUT_ENDS_AT_MS, placeName, type LeaderRow, type QuizState } from '@/lib/game/types';
 import { Backdrop, Emblem, Wordmark } from './Brand';
 import { HowToPlay, ShoutIntro } from './Intro';
 
@@ -156,175 +159,152 @@ export function LobbyStage({
   );
 }
 
-/** Before a question opens: the shout (first question), the round card, or the prompt with a countdown. */
-export function ReadyStage({ state, now }: { state: QuizState; now: number }) {
-  const q = state.question!;
-  const toStart = msUntil(state.started_at, now);
-  if (state.index === 0 && toStart > SHOUT_ENDS_AT_MS) {
-    return <ShoutIntro big elapsedMs={FIRST_LEAD_SECONDS * 1000 - toStart} />;
+/** Between rounds: the shout (before round 1), then "Are you ready for Round N?" with a countdown and the standings so far. */
+export function BreakStage({ state, now }: { state: QuizState; now: number }) {
+  const round = state.round!;
+  const toStart = msUntil(state.ends_at, now);
+  if (round.no === 1 && !state.paused && toStart > SHOUT_ENDS_AT_MS) {
+    return <ShoutIntro big elapsedMs={FIRST_BREAK_SECONDS * 1000 - toStart} />;
   }
-  const secs = Math.ceil(toStart / 1000);
-  const named = state.rounds?.length > 0;
-  return (
-    <section className="qz-screen-main">
-      <div className="qz-ready">
-        {q.new_round && named ? (
-          <div className={`qz-roundcard qz-tone-${roundTone(q.round_no)}`}>
-            <div className="qz-roundcard-kicker">
-              <span className="qz-chip qz-chip--lg">
-                Round {q.round_no} of {q.round_count}
-              </span>
-              <Emblem icon={Layers} tone={roundTone(q.round_no) as 0 | 1 | 2 | 3} size={72} />
-            </div>
-            <h2>{state.rounds[q.round]}</h2>
-            <p>
-              {q.round_total} {q.round_total === 1 ? 'question' : 'questions'} · scores carry over
-            </p>
-          </div>
-        ) : (
-          <>
-            <span className="qz-pill qz-pill--glass" style={{ fontSize: 'clamp(14px, 1.2vw, 20px)', height: 'auto', padding: '8px 16px' }}>
-              {named ? `Round ${q.round_no} · Question ${q.round_pos} of ${q.round_total}` : `Question ${state.index + 1} of ${state.total}`}
-            </span>
-            <p className="qz-ready-prompt">{q.prompt}</p>
-          </>
-        )}
+  const secs = Math.max(0, Math.ceil(toStart / 1000));
+  const named = state.rounds?.length > 0 && round.name;
+  const card = (
+    <div className="qz-ready">
+      {state.prev_round && <span className="qz-pill qz-pill--glass qz-break-done">Round {state.prev_round.no} done</span>}
+      <div className={`qz-roundcard qz-tone-${roundTone(round.no)}`}>
+        <div className="qz-roundcard-kicker">
+          <span className="qz-chip qz-chip--lg">
+            Round {round.no} of {round.count}
+          </span>
+          <Emblem icon={Layers} tone={roundTone(round.no) as 0 | 1 | 2 | 3} size={72} />
+        </div>
+        <h2>{round.no === 1 ? (named ? round.name : 'Get ready!') : `Are you ready for Round ${round.no}?`}</h2>
+        <p>
+          {round.no > 1 && named ? `${round.name} · ` : ''}
+          {round.size} {round.size === 1 ? 'question' : 'questions'} · {round.seconds} seconds · scores carry over
+        </p>
+      </div>
+      {state.paused ? (
+        <span className="qz-pill qz-pill--glass qz-break-paused">
+          <Pause size={20} /> Paused
+        </span>
+      ) : (
         <div className="qz-countdown">
           <span key={secs}>{secs}</span>
         </div>
-      </div>
-    </section>
-  );
-}
-
-function QuestionHead({ state, right }: { state: QuizState; right: React.ReactNode }) {
-  const q = state.question!;
-  const named = state.rounds?.length > 0;
-  return (
-    <div className="qz-q-head">
-      <div className="qz-row">
-        {named && (
-          <span className={`qz-chip qz-chip--lg qz-tone-${roundTone(q.round_no)}`} style={{ background: '#fff' }}>
-            Round {q.round_no} · {state.rounds[q.round]}
-          </span>
-        )}
-        <span className="qz-pill qz-pill--glass" style={{ height: 34, fontSize: 15 }}>
-          {named ? `Question ${q.round_pos} of ${q.round_total}` : `Question ${state.index + 1} of ${state.total}`}
-        </span>
-      </div>
-      {right}
-    </div>
-  );
-}
-
-/** A question is open: prompt, the four answers and (for the host) how many have answered. */
-export function QuestionStage({ state, now, answered, players }: { state: QuizState; now: number; answered?: number; players?: number }) {
-  const q = state.question!;
-  const toEnd = msUntil(state.ends_at, now);
-  return (
-    <section className="qz-screen-main">
-      <QuestionHead state={state} right={<TimerRing msLeft={toEnd} total={q.time_limit * 1000} />} />
-      <p className="qz-q-big">{q.prompt}</p>
-      <div className="qz-tiles">
-        {q.options.map((option, i) => (
-          <div key={i} className={`qz-tile qz-tone-${i}`}>
-            <span className="qz-iconchip">{OPTION_LETTERS[i]}</span>
-            <span className="qz-tile-text">{option}</span>
-          </div>
-        ))}
-      </div>
-      {answered !== undefined && players !== undefined && (
-        <div className="qz-progress-row">
-          <div className="qz-answered">
-            <b>{answered.toLocaleString()}</b>
-            <span>of {players.toLocaleString()} answered</span>
-          </div>
-          <div className="qz-bar">
-            <i style={{ width: `${players ? Math.min(100, (answered / players) * 100) : 0}%` }} />
-          </div>
-        </div>
       )}
+    </div>
+  );
+  if (!state.prev_round) return <section className="qz-screen-main">{card}</section>;
+  return (
+    <section className="qz-screen-main qz-screen-main--split">
+      <div className="qz-screen-col" style={{ justifyContent: 'center' }}>
+        {card}
+      </div>
+      <aside className="qz-rail">
+        <h3>
+          <Trophy size={20} /> After round {state.prev_round.no}
+        </h3>
+        <LiveBoard rows={state.leaderboard} limit={8} compact />
+      </aside>
     </section>
   );
 }
 
-export function RevealStage({ state }: { state: QuizState }) {
-  const q = state.question!;
-  const counts = q.counts ?? q.options.map(() => 0);
-  const max = Math.max(1, ...counts);
-  const correctCount = counts[q.correct_index ?? 0] ?? 0;
-  const answered = q.answered ?? 0;
+/** A round in play: the TV never shows the questions, only the clock, who has finished and the live leaderboard. */
+export function RoundStage({ state, now }: { state: QuizState; now: number }) {
+  const round = state.round!;
+  const toEnd = msUntil(state.ends_at, now);
+  const named = state.rounds?.length > 0 && round.name;
+  const players = state.player_count;
+  const finished = Math.min(state.finished ?? 0, players);
   return (
-    <section className="qz-screen-main">
-      <QuestionHead
-        state={state}
-        right={
-          <span className="qz-chip qz-chip--lg qz-tone-2" style={{ background: '#fff' }}>
-            <Check size={18} strokeWidth={3} /> {correctCount.toLocaleString()} of {answered.toLocaleString()} got it right
+    <section className="qz-screen-main qz-round-stage">
+      <div className="qz-q-head">
+        <div className="qz-row">
+          <span className={`qz-chip qz-chip--lg qz-tone-${roundTone(round.no)}`} style={{ background: '#fff' }}>
+            Round {round.no} of {round.count}
+            {named ? ` · ${round.name}` : ''}
           </span>
-        }
-      />
-      <p className="qz-q-big" style={{ fontSize: 'clamp(22px, 2.5vw, 50px)' }}>
-        {q.prompt}
-      </p>
-      <div className="qz-tiles">
-        {q.options.map((option, i) => {
-          const right = i === q.correct_index;
-          return (
-            <div key={i} className={`qz-tile qz-tone-${i} ${right ? 'qz-tile--right' : 'qz-tile--dim'}`}>
-              <div className="qz-tile-bar" style={{ width: `${(counts[i] / max) * 100}%` }} />
-              <span className="qz-iconchip">{right ? <Check size={24} strokeWidth={3} /> : OPTION_LETTERS[i]}</span>
-              <span className="qz-tile-text">{option}</span>
-              <span className="qz-tile-count">
-                <Users size={20} /> {counts[i].toLocaleString()}
-              </span>
-            </div>
-          );
-        })}
+          <span className="qz-pill qz-pill--glass" style={{ height: 34, fontSize: 15 }}>
+            {round.size} {round.size === 1 ? 'question' : 'questions'} · answer on your phone
+          </span>
+        </div>
+        <TimerRing msLeft={toEnd} total={round.seconds * 1000} />
+      </div>
+      <h2 className="qz-board-title">
+        Live leaderboard
+        <small>moves as people answer</small>
+      </h2>
+      <LiveBoard rows={state.leaderboard} limit={10} />
+      <div className="qz-progress-row">
+        <div className="qz-answered">
+          <b>{finished.toLocaleString()}</b>
+          <span>of {players.toLocaleString()} finished the round</span>
+        </div>
+        <div className="qz-bar">
+          <i style={{ width: `${players ? Math.min(100, (finished / players) * 100) : 0}%` }} />
+        </div>
       </div>
     </section>
   );
 }
 
-export function Board({ state, limit = 10, rail = false }: { state: QuizState; limit?: number; rail?: boolean }) {
-  const rows = state.leaderboard.slice(0, limit);
+/**
+ * The leaderboard as a stack of rows that slide to their new place when the order changes.
+ * Rows are kept in a fixed DOM order (by name) and moved with transforms, so every move animates.
+ */
+export function LiveBoard({ rows, limit = 10, compact = false }: { rows: LeaderRow[]; limit?: number; compact?: boolean }) {
+  const shown = rows.slice(0, limit);
+  const prev = useRef<Map<string, number> | null>(null);
+  const [moves, setMoves] = useState<Record<string, number | 'new'>>({});
+  const sig = shown.map((r) => `${r.name}:${r.rank}:${r.score}`).join('|');
+
+  useEffect(() => {
+    const before = prev.current;
+    prev.current = new Map(shown.map((r) => [r.name, r.rank]));
+    if (!before) return;
+    const next: Record<string, number | 'new'> = {};
+    for (const r of shown) {
+      const was = before.get(r.name);
+      if (was === undefined) next[r.name] = 'new';
+      else if (was !== r.rank) next[r.name] = was - r.rank;
+    }
+    if (!Object.keys(next).length) return;
+    setMoves(next);
+    const t = window.setTimeout(() => setMoves({}), 2600);
+    return () => window.clearTimeout(t);
+    // shown is derived from sig
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sig]);
+
+  if (!shown.length) {
+    return <p style={{ textAlign: 'center', opacity: 0.85, fontWeight: 600 }}>Scores appear as soon as people answer.</p>;
+  }
+  const ordered = [...shown].sort((a, b) => a.name.localeCompare(b.name));
   return (
-    <div className={`qz-board${rail ? ' qz-board--rail' : ''}`}>
-      {rows.length === 0 && <p style={{ textAlign: 'center', opacity: 0.85 }}>Scores appear after the first question.</p>}
-      {rows.map((row, i) => (
-        <div key={row.rank} className="qz-board-row" style={{ animationDelay: `${i * 50}ms` }}>
-          <span className="qz-board-rank">{row.rank}</span>
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{row.name}</span>
-          <span className="qz-board-score">{row.score.toLocaleString()}</span>
-        </div>
-      ))}
+    <div className={`qz-live${compact ? ' qz-live--compact' : ''}`} style={{ ['--rows' as string]: shown.length }}>
+      {ordered.map((row) => {
+        const move = moves[row.name];
+        return (
+          <div
+            key={row.name}
+            className={`qz-live-row${row.rank <= 3 ? ` qz-live-row--top${row.rank}` : ''}${typeof move === 'number' && move > 0 ? ' qz-live-row--up' : ''}`}
+            style={{ transform: `translateY(calc(${row.rank - 1} * var(--row-step)))` }}
+          >
+            <span className="qz-board-rank">{row.rank}</span>
+            <span className="qz-live-name">{row.name}</span>
+            {move !== undefined && (
+              <span className={`qz-live-move${move === 'new' ? ' qz-live-move--new' : typeof move === 'number' && move < 0 ? ' qz-live-move--down' : ''}`}>
+                {move === 'new' ? 'NEW' : move > 0 ? `▲ ${move}` : `▼ ${-move}`}
+              </span>
+            )}
+            {move === undefined && <span aria-hidden="true" />}
+            <span className="qz-board-score">{row.score.toLocaleString()}</span>
+          </div>
+        );
+      })}
     </div>
-  );
-}
-
-export function BoardStage({ state }: { state: QuizState }) {
-  const q = state.question;
-  const named = state.rounds?.length > 0;
-  return (
-    <section className="qz-screen-main">
-      <h2 className="qz-board-title">
-        Leaderboard
-        <small>{q ? (named ? `after round ${q.round_no}, question ${q.round_pos}` : `after question ${state.index + 1}`) : ''}</small>
-      </h2>
-      <Board state={state} />
-    </section>
-  );
-}
-
-/** The TV's leaderboard rail, shown beside the question all game long. */
-export function LeaderRail({ state }: { state: QuizState }) {
-  return (
-    <aside className="qz-rail">
-      <h3>
-        <Trophy size={20} /> Top players
-      </h3>
-      <Board state={state} limit={8} rail />
-    </aside>
   );
 }
 

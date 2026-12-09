@@ -52,14 +52,14 @@ function cardsFor(state: Pick<QuizState, 'rounds' | 'round_sizes' | 'prizes'>): 
       tone: 0,
       step: '01',
       title: 'Answer fast',
-      body: 'Every right answer scores up to 1,000 points. The faster you tap, the more you get.',
+      body: 'Each round has one clock. Answer at your own speed: right or wrong shows at once, then the next question. Up to 1,000 points for each right answer; the faster you tap, the more you get.',
     },
     {
       icon: Layers,
       tone: 3,
       step: '02',
       title: rounds.length > 1 ? `${rounds.length} rounds, one leaderboard` : 'One leaderboard',
-      body: rounds.length > 1 ? 'Your points carry over from round to round.' : 'Watch the big screen. Questions open on every phone at the same time.',
+      body: rounds.length > 1 ? 'Your points carry over from round to round. Watch the leaderboard on the big screen move as people answer.' : 'Watch the leaderboard on the big screen move as people answer.',
       list: rounds.length > 1 ? rounds.map((r) => ({ k: String(r.no), v: `${r.name} · ${r.size} ${r.size === 1 ? 'question' : 'questions'}` })) : undefined,
     },
     {

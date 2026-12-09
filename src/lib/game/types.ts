@@ -1,24 +1,25 @@
-export type QuizPhase = 'lobby' | 'question' | 'reveal' | 'finished';
+export type QuizPhase = 'lobby' | 'break' | 'round' | 'finished';
 
-export interface QuizQuestionPublic {
+/** A question as the phones get it once its round starts (never the answer). */
+export interface RoundQuestion {
+  /** Position in the game: send it back with the answer. */
   index: number;
   prompt: string;
   options: string[];
-  time_limit: number;
+}
+
+/** The round being played (phase 'round') or coming up next (phase 'break'). */
+export interface RoundPublic {
   /** Index into QuizState.rounds. */
-  round: number;
-  /** Position of this question inside its round (1-based) and the round's size. */
-  round_pos: number;
-  round_total: number;
-  /** First question of its round: show the round's title card during the countdown. */
-  new_round: boolean;
+  index: number;
   /** Round number counting only rounds that have questions (1-based), and how many such rounds. */
-  round_no: number;
-  round_count: number;
-  /** Only present once the question is revealed. */
-  correct_index?: number;
-  counts?: number[];
-  answered?: number;
+  no: number;
+  count: number;
+  name: string;
+  size: number;
+  seconds: number;
+  /** Only once the round has started. */
+  questions: RoundQuestion[] | null;
 }
 
 export interface LeaderRow {
@@ -35,32 +36,63 @@ export interface QuizState {
   rounds: string[];
   /** Questions in each round; 0 means the round is skipped. */
   round_sizes: number[];
+  /** Seconds on each round's clock. */
+  round_seconds: number[];
   /** 1st, 2nd and 3rd place prizes ('' when not decided). */
   prizes: string[];
   phase: QuizPhase;
-  index: number;
+  /** The host is holding the break. */
+  paused: boolean;
   total: number;
   started_at: string | null;
   ends_at: string | null;
-  question: QuizQuestionPublic | null;
+  round: RoundPublic | null;
+  /** The round just played (during a break and at the end). */
+  prev_round: { index: number; no: number; name: string } | null;
   leaderboard: LeaderRow[];
+  /** Players who have answered every question of the round in play. */
+  finished: number;
   player_count: number;
   server_now?: string;
 }
 
+/** What the server says about one answer: the phone shows it in green and red at once. */
+export interface AnswerResult {
+  index: number;
+  choice: number;
+  correct: boolean;
+  correct_index: number;
+  points: number;
+}
+
+export interface SubmitResult {
+  accepted: boolean;
+  reason?: 'already_answered' | 'closed' | 'time_up' | 'out_of_order';
+  choice?: number;
+  correct?: boolean;
+  correct_index?: number;
+  points?: number;
+  score?: number;
+  /** For out_of_order: how many of the round's questions the server has from this player. */
+  next?: number;
+  round_done?: boolean;
+}
+
 export interface PlayerResult {
   name: string;
-  score: number | null;
+  score: number;
   rank: number | null;
-  correct_count: number | null;
+  correct_count: number;
   player_count: number;
   phase: QuizPhase;
-  last: {
+  /** The round in play (to pick up after a reload), the one just played (break) or the last one (end). */
+  round: {
     index: number;
-    answered: boolean;
-    choice: number | null;
-    correct?: boolean;
-    points?: number;
+    size: number;
+    answered: number;
+    correct: number;
+    points: number;
+    answers: AnswerResult[];
   } | null;
   /** Only once the game has finished. */
   claim_code: string | null;
@@ -118,6 +150,8 @@ export interface HostGameDetail {
   phase: QuizPhase;
   locked: boolean;
   rounds: string[];
+  /** Seconds per round, in round order. */
+  round_seconds: number[];
   settings: GameSettings;
   questions: QuestionDraft[];
 }
@@ -125,7 +159,7 @@ export interface HostGameDetail {
 export interface HostLive {
   state: QuizState;
   player_count: number;
-  answered: number;
+  finished: number;
   recent_players: { id: string; name: string }[];
 }
 
@@ -238,28 +272,18 @@ export function claimWhatsAppUrl(whatsappBase: string, opts: { name: string; cod
   return `${whatsappBase}?text=${encodeURIComponent(text)}`;
 }
 
-/** "Round 2 · The event", or null when the quiz has no named rounds. */
-export function roundLabel(state: QuizState) {
-  const q = state.question;
-  if (!q || !state.rounds?.length) return null;
-  return `Round ${q.round_no ?? q.round + 1} · ${state.rounds[q.round] ?? ''}`;
-}
-
-/** Numbered inside the round when there are rounds, otherwise across the quiz. */
-export function questionLabel(state: QuizState) {
-  const q = state.question;
-  if (q && state.rounds?.length) return `Question ${q.round_pos} of ${q.round_total}`;
-  return `Question ${state.index + 1} of ${state.total}`;
-}
-
 export const placeName = (n: number) => (n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`);
 
-/** The first question opens with the EmmyTechooooo! shout, so it gets a longer lead. */
-export const FIRST_LEAD_SECONDS = 12;
-export const NEXT_LEAD_SECONDS = 6;
-/** The shout plays while more than this is left before the first question opens. */
+/** Round 1 opens with a 12 s break: the EmmyTechooooo! shout, then the round card. */
+export const FIRST_BREAK_SECONDS = 12;
+/** "Are you ready for Round 2?" */
+export const BREAK_SECONDS = 10;
+export const DEFAULT_ROUND_SECONDS = 45;
+/** How long an answer stays in green and red before the next question. Same as the server. */
+export const FEEDBACK_MS = 1200;
+/** The shout plays while more than this is left of the first break. */
 export const SHOUT_ENDS_AT_MS = 6500;
-export const SHOUT_MS = FIRST_LEAD_SECONDS * 1000 - SHOUT_ENDS_AT_MS;
+export const SHOUT_MS = FIRST_BREAK_SECONDS * 1000 - SHOUT_ENDS_AT_MS;
 
 /** Rounds that have questions, numbered 1.. in play order. */
 export function playedRounds(state: Pick<QuizState, 'rounds' | 'round_sizes'>) {
