@@ -946,3 +946,11 @@ body:has(.qz-root) .site-header, body:has(.qz-root) .site-footer { display: none
 .qz-live-move--down { background: var(--red-50); color: var(--red); }
 .qz-live-move--new { background: var(--amber-50); color: var(--gold-dark); }
 @media (prefers-reduced-motion: reduce) { .qz-live-row { transition: none; } }
+
+/* Question editor: form first, paste box second */
+.qz-link--quiet { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted) !important; }
+.qz-paste-example-label { margin-bottom: -6px; font-size: 11.5px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.qz-paste-example { margin: 0; padding: 10px 12px; border-radius: 10px; background: transparent; border: 1px dashed var(--border); color: var(--muted) !important; font-family: ui-monospace, Consolas, monospace; font-size: 13px; line-height: 1.55; white-space: pre-wrap; }
+.qz-round-pick { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--muted); }
+.qz-round-pick .qz-select { max-width: 220px; }
+.qz-optrow .qz-correct-toggle { min-width: 128px; justify-content: center; }
