@@ -903,3 +903,6 @@ grant execute on function public.quiz_host_live(uuid) to service_role;
 
 revoke all on function public.quiz_tv_state(text) from public;
 grant execute on function public.quiz_tv_state(text) to anon, authenticated, service_role;
+
+-- Rebuild the saved snapshot of games that already exist, so phones and the TV get the new shape.
+select public.quiz_publish_state(id) from public.quiz_games;
