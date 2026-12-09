@@ -386,9 +386,30 @@ export interface EventStockSummary {
   event_location_id: string | null;
   event_location_name: string | null;
   lines: { inventory_item_id: string; name: string; serial_tracking: boolean; store_id: string; store: string; sent: number; returned: number }[];
-  sold_at_event: { orders: number; total: number };
+  sold_at_event: { orders: number; total: number; with_code?: number; walk_in?: number };
   moved_now?: number;
   returned_now?: number;
+}
+
+/** A game code typed at the stand, looked up before the sale is confirmed. */
+export interface EventCodeCheck {
+  player_id: string;
+  claim_code: string;
+  name: string;
+  phone: string;
+  percent: number | null;
+  usable: boolean;
+  problem: string | null;
+}
+
+/** A sale recorded from the Game room: with a code (discount) or a walk-in at normal price. */
+export interface EventSaleResult {
+  order_id: string;
+  order_code: string;
+  total_amount: number;
+  subtotal: number;
+  discount_amount: number;
+  walk_in: boolean;
 }
 
 export interface StandSaleResult {
