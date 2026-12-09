@@ -336,8 +336,10 @@ function Editor({
   // Seconds on each round's clock, in round order.
   const [roundSecs, setRoundSecs] = useState<number[]>([]);
   const [settings, setSettings] = useState<SettingsDraft>(emptySettings);
-  const [questions, setQuestions] = useState<QuestionDraft[]>([]);
+  const [questions, setQuestions] = useState<QuestionDraft[]>(() => (gameId ? [] : [emptyQuestion(0)]));
   const [loading, setLoading] = useState(!!gameId);
+  // The question to put the cursor in once it is on screen (after "Add a question").
+  const focusNext = useRef<number | null>(null);
   const [locked, setLocked] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -355,7 +357,7 @@ function Editor({
         setRounds(g.rounds);
         setRoundSecs(g.round_seconds ?? []);
         setSettings(settingsFrom(g.settings));
-        setQuestions(g.questions.map(padOptions));
+        setQuestions(g.questions.length ? g.questions.map(padOptions) : [emptyQuestion(0)]);
         setLocked(g.locked);
       })
       .catch((e) => {
@@ -379,6 +381,22 @@ function Editor({
       [next[i], next[j]] = [next[j], next[i]];
       return next;
     });
+
+  const addQuestion = (round: number) => {
+    focusNext.current = questions.length;
+    setQuestions((qs) => [...qs, emptyQuestion(round)]);
+  };
+  useEffect(() => {
+    if (focusNext.current == null) return;
+    const el = document.getElementById(`qz-q-${focusNext.current}`);
+    focusNext.current = null;
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      (el as HTMLTextAreaElement).focus({ preventScroll: true });
+    }
+  }, [questions.length]);
+  // The round being worked on: that of the last question in the list.
+  const workingRound = questions.length ? questions[questions.length - 1].round : 0;
 
   const secsFor = (r: number) => roundSecs[r] ?? DEFAULT_ROUND_SECONDS;
   const setSecs = (r: number, secs: number) =>
@@ -645,8 +663,11 @@ function Editor({
           <div className="qz-qcard-head" style={{ marginBottom: 14 }}>
             <h2 style={{ margin: 0 }}>Questions ({filled})</h2>
             <div className="qz-row">
-              <button className="qz-btn qz-btn--small qz-btn--ghost" onClick={() => setImportOpen((v) => !v)}>
-                <ClipboardPaste size={15} /> Paste questions
+              <button className="qz-btn qz-btn--small" onClick={() => addQuestion(workingRound)}>
+                <Plus size={16} /> Add a question
+              </button>
+              <button className="qz-link qz-link--quiet" onClick={() => setImportOpen((v) => !v)}>
+                <ClipboardPaste size={14} /> {importOpen ? 'Close paste box' : 'Paste many at once'}
               </button>
               {!questions.some((q) => EMMYTECH_ROUND_QUESTIONS.some((s) => s.prompt === q.prompt)) && (
                 <button className="qz-btn qz-btn--small qz-btn--ghost" onClick={addStarter}>
@@ -656,16 +677,23 @@ function Editor({
             </div>
           </div>
 
+          <p className="qz-hint" style={{ marginTop: -6, marginBottom: 14 }}>
+            Type each question, fill in 2 to 4 answers, tick the right one and pick its round. Answers show on phones in the order you type them.
+          </p>
+
           {importOpen && (
             <div className="qz-qcard" style={{ marginBottom: 14 }}>
               <p className="qz-hint">
-                One question per block, a blank line between questions. Start answers with <code>-</code> and mark the right one with <code>*</code>. A
-                line like <code># Round 2: The event</code> puts the questions under it in that round. Set each round&apos;s clock under Rounds.
+                For many questions at once, e.g. from a document. Put each answer on its own line starting with <code>-</code>, the right one with{' '}
+                <code>*</code>, and a blank line between questions. A line like <code># Round 2: The event</code> starts a round.
               </p>
+              <small className="qz-paste-example-label">Example</small>
+              <pre className="qz-paste-example">{'Liquid spilled on your laptop. What do you do first?\n- Test if it still works\n* Switch it off immediately\n- Plug in the charger'}</pre>
               <textarea
                 className="qz-input"
                 style={{ minHeight: 200, fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 14 }}
-                placeholder={'# Round 1: The CEO’s presentation\n\nWhat did the CEO say Emmytech will launch next year?\n- A school\n* A solar academy\n- A radio station\n\n# Round 2: The event\n\nWho is hosting today’s event?\n* …\n- …'}
+                placeholder="Paste your questions here"
+                aria-label="Paste questions"
                 value={importText}
                 onChange={(e) => setImportText(e.target.value)}
               />
@@ -676,7 +704,7 @@ function Editor({
               ))}
               <div className="qz-row">
                 <button className="qz-btn qz-btn--small" onClick={() => runImport(false)} disabled={!importText.trim()}>
-                  Add to game
+                  Add these questions
                 </button>
                 <button className="qz-btn qz-btn--small qz-btn--ghost" onClick={() => runImport(true)} disabled={!importText.trim()}>
                   Replace all questions
@@ -703,14 +731,17 @@ function Editor({
                       <div className="qz-qcard-head">
                         <strong>Question {k + 1}</strong>
                         <div className="qz-row" style={{ gap: 6 }}>
-                          {rounds.length > 1 && (
-                            <select className="qz-select" aria-label="Round" value={q.round} onChange={(e) => update(i, { round: Number(e.target.value) })}>
-                              {rounds.map((rn, ri) => (
-                                <option key={ri} value={ri}>
-                                  Round {ri + 1}
-                                </option>
-                              ))}
-                            </select>
+                          {rounds.length > 0 && (
+                            <label className="qz-round-pick">
+                              <span>Round</span>
+                              <select className="qz-select" aria-label="Round" value={q.round} onChange={(e) => update(i, { round: Number(e.target.value) })}>
+                                {rounds.map((rn, ri) => (
+                                  <option key={ri} value={ri}>
+                                    {ri + 1} · {rn || `Round ${ri + 1}`}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
                           )}
                           <button className="qz-icon-btn" aria-label="Move up" disabled={k === 0} onClick={() => move(i, -1)}>
                             <ArrowUp size={16} />
@@ -723,7 +754,17 @@ function Editor({
                           </button>
                         </div>
                       </div>
-                      <textarea className="qz-input" maxLength={300} placeholder="Type the question" value={q.prompt} onChange={(e) => update(i, { prompt: e.target.value })} />
+                      <textarea
+                        id={`qz-q-${i}`}
+                        className="qz-input"
+                        maxLength={300}
+                        placeholder="Type the question, e.g. What should you do first when liquid spills on your laptop?"
+                        value={q.prompt}
+                        onChange={(e) => update(i, { prompt: e.target.value })}
+                      />
+                      <span className="qz-hint" style={{ fontSize: 13 }}>
+                        Answers: tick the right one
+                      </span>
                       {q.options.map((opt, o) => (
                         <div key={o} className={`qz-optrow qz-tone-${o}`}>
                           <span className="qz-iconchip">{OPTION_LETTERS[o]}</span>
@@ -734,15 +775,20 @@ function Editor({
                             value={opt}
                             onChange={(e) => update(i, { options: q.options.map((x, m) => (m === o ? e.target.value : x)) })}
                           />
-                          <button className="qz-correct-toggle" aria-pressed={q.correct_index === o} onClick={() => update(i, { correct_index: o })}>
-                            <Check size={14} /> {q.correct_index === o ? 'Correct' : 'Mark correct'}
+                          <button
+                            className="qz-correct-toggle"
+                            aria-pressed={q.correct_index === o}
+                            aria-label={`Answer ${OPTION_LETTERS[o]} is the right answer`}
+                            onClick={() => update(i, { correct_index: o })}
+                          >
+                            <Check size={14} /> {q.correct_index === o ? 'Right answer' : 'Mark right'}
                           </button>
                         </div>
                       ))}
                     </div>
                   ))}
                 </div>
-                <button className="qz-btn qz-btn--small qz-btn--ghost" style={{ marginTop: 12 }} onClick={() => setQuestions((qs) => [...qs, emptyQuestion(r)])}>
+                <button className="qz-btn qz-btn--small qz-btn--ghost" style={{ marginTop: 12 }} onClick={() => addQuestion(r)}>
                   <Plus size={16} /> Add question{name ? ` to round ${r + 1}` : ''}
                 </button>
               </div>
