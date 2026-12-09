@@ -58,6 +58,8 @@ const actions: Record<string, Entry> = {
   "move-stock": { rpc: "game_move_stock_to_event", params: ["p_game_id", "p_lines"], as: "staff" },
   "end-event": { rpc: "game_end_event", params: ["p_game_id"], as: "staff" },
   "stand-sale": { rpc: "game_record_stand_sale", params: ["p_player_id", "p_items", "p_payment"], as: "staff" },
+  "event-code": { rpc: "game_event_code_check", params: ["p_game_id", "p_code"], as: "staff" },
+  "event-sale": { rpc: "game_record_event_sale", params: ["p_game_id", "p_customer", "p_items", "p_payment"], as: "staff" },
 };
 
 // Claims desk actions still allowed by hand. "redeem" (typed amounts) is replaced by real sales.

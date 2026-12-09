@@ -29,6 +29,8 @@ import {
   type ClaimCrm,
   type ClaimInfo,
   type CrmSummary,
+  type EventCodeCheck,
+  type EventSaleResult,
   type EventSettings,
   type EventStockSummary,
   type StandSaleResult,
@@ -188,6 +190,8 @@ export function EventPanel({ gameId, onAuthError }: { gameId: string; onAuthErro
   const [picking, setPicking] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [ending, setEnding] = useState(false);
+  const [selling, setSelling] = useState(false);
+  const [sold, setSold] = useState<EventSaleResult | null>(null);
 
   const fetchEvent = useCallback(
     () =>
@@ -274,19 +278,40 @@ export function EventPanel({ gameId, onAuthError }: { gameId: string; onAuthErro
         <div>
           <h2>Event, discounts and stand stock</h2>
           <p className="qz-hint">
-            Stand sales are recorded as real sales at the event location. Prices come from the product list; the discount is applied for
-            you.
+            Sell to anyone at the stand from here with Record a sale: with a game code the discount is applied for you; without one it is
+            the normal price. Every sale is a real sale at the event location, with prices from the product list.
           </p>
         </div>
-        {closed ? (
-          <span className="qz-chip qz-chip--finished">
-            <Check size={13} /> Event ended
-          </span>
-        ) : (
-          <span className="qz-chip">Event open</span>
-        )}
+        <div className="qz-row">
+          {closed ? (
+            <span className="qz-chip qz-chip--finished">
+              <Check size={13} /> Event ended
+            </span>
+          ) : (
+            <span className="qz-chip">Event open</span>
+          )}
+          {!closed && (
+            <button
+              className="qz-btn qz-btn--small"
+              disabled={!settings.event_location_id}
+              title={settings.event_location_id ? undefined : 'Set and save the event location first'}
+              onClick={() => {
+                setSold(null);
+                setSelling(true);
+              }}
+            >
+              <ShoppingBag size={15} /> Record a sale
+            </button>
+          )}
+        </div>
       </div>
       {error && <p className="qz-error">{error}</p>}
+      {sold && (
+        <p className="qz-os-success">
+          <Check size={15} /> Sale {sold.order_code} recorded: {naira(sold.total_amount)}
+          {sold.walk_in ? ' (normal price)' : ` (game code, saved ${naira(sold.discount_amount)})`}. It is in Sales now.
+        </p>
+      )}
 
       <div className="qz-os-form">
         <div className="qz-field">
@@ -377,7 +402,8 @@ export function EventPanel({ gameId, onAuthError }: { gameId: string; onAuthErro
         )}
         {stock && stock.sold_at_event.orders > 0 && (
           <p className="qz-hint">
-            Sold at the stand: {stock.sold_at_event.orders} sale{stock.sold_at_event.orders === 1 ? '' : 's'}, {naira(stock.sold_at_event.total)}.
+            Sold at the stand: {stock.sold_at_event.orders} sale{stock.sold_at_event.orders === 1 ? '' : 's'}, {naira(stock.sold_at_event.total)}
+            {stock.sold_at_event.walk_in != null && ` (${stock.sold_at_event.with_code ?? 0} with a game code, ${stock.sold_at_event.walk_in} without)`}.
           </p>
         )}
         {!closed && settings.event_location_id && (
@@ -395,6 +421,23 @@ export function EventPanel({ gameId, onAuthError }: { gameId: string; onAuthErro
         {stock?.returned_now !== undefined && <p className="qz-hint">{stock.returned_now} item(s) sent back to the stores.</p>}
       </div>
 
+      {selling && settings.event_location_id && (
+        <EventSaleModal
+          gameId={gameId}
+          standName={settings.event_location_name ?? 'the stand'}
+          onClose={() => setSelling(false)}
+          onDone={async (r) => {
+            setSelling(false);
+            setSold(r);
+            try {
+              setStock(await hostCall<EventStockSummary>('event-stock', { p_game_id: gameId }));
+            } catch (e) {
+              onAuthError(e);
+            }
+          }}
+          onAuthError={onAuthError}
+        />
+      )}
       {picking && (
         <MoveStockModal
           gameId={gameId}
@@ -644,18 +687,27 @@ export function ClaimSaleBox({
 }
 
 type SaleLine = { key: string; itemId: string; unitId: string | null; name: string; price: number; quantity: number; max: number; serial: string | null };
+type SaleItems = Record<string, unknown>[];
+type SalePayment = { method: string; reference: string | null };
 
-function StandSaleModal({
-  claim: c,
-  crm,
-  onClose,
-  onDone,
+/** Pick items from the stand stock, take the payment, and record: shared by every stand sale form. */
+function SaleBuilder({
+  gameId,
+  pct,
+  discountLabel,
+  ready,
+  notReadyText,
+  onCancel,
+  onSubmit,
   onAuthError,
 }: {
-  claim: ClaimInfo;
-  crm: ClaimCrm;
-  onClose: () => void;
-  onDone: (r: StandSaleResult) => void;
+  gameId: string;
+  pct: number;
+  discountLabel: string;
+  ready: boolean;
+  notReadyText?: string;
+  onCancel: () => void;
+  onSubmit: (items: SaleItems, payment: SalePayment) => Promise<void>;
   onAuthError: (e: unknown) => void;
 }) {
   const [stock, setStock] = useState<StandStock | null>(null);
@@ -664,25 +716,27 @@ function StandSaleModal({
   const [reference, setReference] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState(false);
-  const pct = Number(crm.discount_stand_percent || 0);
+  // "Confirm" only holds for the customer and discount it was shown with.
+  const stamp = `${pct}|${ready}`;
+  const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
+  const confirm = confirmedFor === stamp;
+  const setConfirm = (on: boolean) => setConfirmedFor(on ? stamp : null);
 
   useEffect(() => {
-    hostCall<StandStock>('stand-stock', { p_game_id: c.game.id })
+    hostCall<StandStock>('stand-stock', { p_game_id: gameId })
       .then(setStock)
       .catch((e) => {
         onAuthError(e);
         setError(message(e, 'Could not load the stand stock.'));
       });
-  }, [c.game.id, onAuthError]);
+  }, [gameId, onAuthError]);
 
-  const priceAfter = (p: number) => Math.round(p * (1 - pct / 100));
+  const priceAfter = useCallback((p: number) => Math.round(p * (1 - pct / 100)), [pct]);
   const totals = useMemo(() => {
     const list = lines.reduce((s, l) => s + l.price * l.quantity, 0);
     const pay = lines.reduce((s, l) => s + priceAfter(l.price) * l.quantity, 0);
     return { list, pay, saved: list - pay };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lines, pct]);
+  }, [lines, priceAfter]);
 
   const addItem = (item: StandStock['items'][number], unitId?: string, serial?: string | null) => {
     setConfirm(false);
@@ -701,12 +755,10 @@ function StandSaleModal({
     setBusy(true);
     setError(null);
     try {
-      const result = await hostCall<StandSaleResult>('stand-sale', {
-        p_player_id: c.player_id,
-        p_items: lines.map((l) => (l.unitId ? { inventory_item_id: l.itemId, inventory_unit_id: l.unitId } : { inventory_item_id: l.itemId, quantity: l.quantity })),
-        p_payment: { method, reference: reference.trim() || null },
-      });
-      onDone(result);
+      await onSubmit(
+        lines.map((l) => (l.unitId ? { inventory_item_id: l.itemId, inventory_unit_id: l.unitId } : { inventory_item_id: l.itemId, quantity: l.quantity })),
+        { method, reference: reference.trim() || null },
+      );
     } catch (e) {
       onAuthError(e);
       setError(message(e, 'The sale was not recorded.'));
@@ -716,18 +768,11 @@ function StandSaleModal({
     }
   };
 
-  return (
-    <Modal title={`Stand sale · ${c.name} · ${c.claim_code}`} onClose={onClose}>
-      <div className="qz-os-salehead">
-        <CrmBadges crm={crm} />
-        <span className="qz-chip qz-chip--gold">{pct}% off · {crm.event_location_name}</span>
-      </div>
-      <p className="qz-hint">
-        Customer: <b>{c.name}</b> · {c.phone}. This records the whole sale in Sales (confirmed, paid in full, handed over) at{' '}
-        {crm.event_location_name}. The code can then not be used again.
-      </p>
+  const price = (p: number) => (pct > 0 ? <><s>{naira(p)}</s> {naira(priceAfter(p))}</> : naira(p));
 
-      <h4 className="qz-os-subhead">1. What are they buying?</h4>
+  return (
+    <>
+      <h4 className="qz-os-subhead">What are they buying?</h4>
       <div className="qz-os-picklist">
         {stock === null ? (
           <p className="qz-hint">
@@ -743,7 +788,7 @@ function StandSaleModal({
                   <span>
                     <b>{item.name}</b>
                     <small>
-                      {u.serial ?? 'unit'} · <s>{naira(item.price)}</s> {naira(priceAfter(Number(item.price)))}
+                      {u.serial ?? 'unit'} · {price(Number(item.price))}
                     </small>
                   </span>
                   <Plus size={16} />
@@ -754,7 +799,7 @@ function StandSaleModal({
                 <span>
                   <b>{item.name}</b>
                   <small>
-                    {item.available} at the stand · <s>{naira(item.price)}</s> {naira(priceAfter(Number(item.price)))}
+                    {item.available} at the stand · {price(Number(item.price))}
                   </small>
                 </span>
                 <Plus size={16} />
@@ -782,7 +827,7 @@ function StandSaleModal({
         </div>
       )}
 
-      <h4 className="qz-os-subhead">2. Payment (full amount)</h4>
+      <h4 className="qz-os-subhead">Payment (full amount)</h4>
       <div className="qz-os-form" style={{ gridTemplateColumns: '1fr 1fr' }}>
         <select className="qz-input" value={method} onChange={(e) => { setConfirm(false); setMethod(e.target.value); }}>
           <option value="cash">Cash</option>
@@ -800,7 +845,7 @@ function StandSaleModal({
           <span>{naira(totals.list)}</span>
         </div>
         <div>
-          <small>Game discount</small>
+          <small>{discountLabel}</small>
           <span>−{naira(totals.saved)}</span>
         </div>
         <div className="qz-os-total-pay">
@@ -810,15 +855,165 @@ function StandSaleModal({
       </div>
 
       {error && <p className="qz-error">{error}</p>}
+      {!ready && notReadyText && <p className="qz-hint">{notReadyText}</p>}
       <div className="qz-row">
-        <button className="qz-btn qz-btn--ghost" onClick={onClose} disabled={busy}>
+        <button className="qz-btn qz-btn--ghost" onClick={onCancel} disabled={busy}>
           Cancel
         </button>
-        <button className="qz-btn" style={{ flex: 1 }} disabled={busy || lines.length === 0} onClick={submit}>
+        <button className="qz-btn" style={{ flex: 1 }} disabled={busy || !ready || lines.length === 0} onClick={submit}>
           {busy ? <Loader2 size={17} className="qz-spin" /> : <Banknote size={17} />}
           {confirm ? `Confirm: ${naira(totals.pay)} received, record the sale` : `Record sale · ${naira(totals.pay)}`}
         </button>
       </div>
+    </>
+  );
+}
+
+function StandSaleModal({
+  claim: c,
+  crm,
+  onClose,
+  onDone,
+  onAuthError,
+}: {
+  claim: ClaimInfo;
+  crm: ClaimCrm;
+  onClose: () => void;
+  onDone: (r: StandSaleResult) => void;
+  onAuthError: (e: unknown) => void;
+}) {
+  const pct = Number(crm.discount_stand_percent || 0);
+  return (
+    <Modal title={`Stand sale · ${c.name} · ${c.claim_code}`} onClose={onClose}>
+      <div className="qz-os-salehead">
+        <CrmBadges crm={crm} />
+        <span className="qz-chip qz-chip--gold">{pct}% off · {crm.event_location_name}</span>
+      </div>
+      <p className="qz-hint">
+        Customer: <b>{c.name}</b> · {c.phone}. This records the whole sale in Sales (confirmed, paid in full, handed over) at{' '}
+        {crm.event_location_name}. The code can then not be used again.
+      </p>
+      <SaleBuilder
+        gameId={c.game.id}
+        pct={pct}
+        discountLabel="Game discount"
+        ready
+        onCancel={onClose}
+        onAuthError={onAuthError}
+        onSubmit={async (items, payment) => {
+          onDone(await hostCall<StandSaleResult>('stand-sale', { p_player_id: c.player_id, p_items: items, p_payment: payment }));
+        }}
+      />
+    </Modal>
+  );
+}
+
+/** "Record a sale" in the Game room: anyone at the stand, with a game code (discount) or without. */
+function EventSaleModal({
+  gameId,
+  standName,
+  onClose,
+  onDone,
+  onAuthError,
+}: {
+  gameId: string;
+  standName: string;
+  onClose: () => void;
+  onDone: (r: EventSaleResult) => void;
+  onAuthError: (e: unknown) => void;
+}) {
+  const [code, setCode] = useState('');
+  const [check, setCheck] = useState<EventCodeCheck | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [codeError, setCodeError] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+
+  const typedCode = code.trim() !== '';
+  const codeOk = !!check?.usable;
+  const phoneDigits = phone.replace(/\D/g, '');
+  const walkInOk = name.trim().length >= 2 && phoneDigits.length >= 10;
+  const ready = typedCode ? codeOk : walkInOk;
+  const pct = codeOk ? Number(check?.percent || 0) : 0;
+
+  const lookUp = async () => {
+    setChecking(true);
+    setCodeError(null);
+    setCheck(null);
+    try {
+      setCheck(await hostCall<EventCodeCheck>('event-code', { p_game_id: gameId, p_code: code.trim() }));
+    } catch (e) {
+      onAuthError(e);
+      setCodeError(message(e, 'Could not check the code.'));
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  return (
+    <Modal title={`Record a sale · ${standName}`} onClose={onClose}>
+      <p className="qz-hint">
+        Records the whole sale in Sales (confirmed, paid in full, handed over) at {standName}. Prices come from the product list.
+      </p>
+
+      <h4 className="qz-os-subhead">Who is buying?</h4>
+      <div className="qz-field">
+        <label htmlFor="qz-sale-code">Game code (if they played)</label>
+        <div className="qz-row" style={{ flexWrap: 'nowrap' }}>
+          <input
+            id="qz-sale-code"
+            className="qz-input"
+            placeholder="e.g. EMT-4821"
+            maxLength={10}
+            value={code}
+            onChange={(e) => {
+              setCode(e.target.value.toUpperCase());
+              setCheck(null);
+              setCodeError(null);
+            }}
+            onKeyDown={(e) => e.key === 'Enter' && typedCode && void lookUp()}
+          />
+          <button className="qz-btn qz-btn--small qz-btn--ghost" disabled={!typedCode || checking} onClick={lookUp}>
+            {checking ? <Loader2 size={15} className="qz-spin" /> : <Check size={15} />} Check code
+          </button>
+        </div>
+        {codeError && <small className="qz-error">{codeError}</small>}
+        {check && (check.usable ? (
+          <small className="qz-os-success">
+            <Check size={13} /> {check.name} · {check.phone} · {Number(check.percent || 0)}% off. The code is used once, with this sale.
+          </small>
+        ) : (
+          <small className="qz-error">{check.problem}</small>
+        ))}
+      </div>
+
+      {!typedCode && (
+        <div className="qz-os-form" style={{ gridTemplateColumns: '1fr 1fr' }}>
+          <div className="qz-field">
+            <label htmlFor="qz-sale-name">Customer name</label>
+            <input id="qz-sale-name" className="qz-input" maxLength={80} placeholder="e.g. Ada Okafor" value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div className="qz-field">
+            <label htmlFor="qz-sale-phone">Phone number</label>
+            <input id="qz-sale-phone" className="qz-input" inputMode="tel" maxLength={20} placeholder="e.g. 0803 123 4567" value={phone} onChange={(e) => setPhone(e.target.value)} />
+            <small>No code? Normal price. We find them in the CRM by this number, or add them.</small>
+          </div>
+        </div>
+      )}
+
+      <SaleBuilder
+        gameId={gameId}
+        pct={pct}
+        discountLabel={codeOk ? 'Game discount' : 'Discount'}
+        ready={ready}
+        notReadyText={typedCode ? 'Check the code first, or clear it to sell at the normal price.' : 'Type the customer’s name and phone number.'}
+        onCancel={onClose}
+        onAuthError={onAuthError}
+        onSubmit={async (items, payment) => {
+          const customer = typedCode ? { code: code.trim() } : { name: name.trim(), phone: phone.trim() };
+          onDone(await hostCall<EventSaleResult>('event-sale', { p_game_id: gameId, p_customer: customer, p_items: items, p_payment: payment }));
+        }}
+      />
     </Modal>
   );
 }
