@@ -168,6 +168,7 @@ export interface ExportRow {
   name: string;
   phone: string;
   phone_normalized: string;
+  email: string | null;
   marketing_consent: boolean;
   score: number;
   correct_answers: number;

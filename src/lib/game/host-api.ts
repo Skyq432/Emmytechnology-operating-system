@@ -35,7 +35,7 @@ export const GAME_SITE_URL = (process.env.NEXT_PUBLIC_GAME_SITE_URL || 'https://
 
 export function downloadLeadsCsv(rows: ExportRow[], pin: string, title: string) {
   const header = [
-    'Rank', 'Name', 'Phone', 'Phone (234 format)', 'WhatsApp opt-in', 'Score', 'Correct answers', 'Joined at',
+    'Rank', 'Name', 'Phone', 'Phone (234 format)', 'Email', 'WhatsApp opt-in', 'Score', 'Correct answers', 'Joined at',
     'Claim code', 'Messaged us', 'Prize given', 'Discount used', 'Used on', 'Sale (NGN)',
   ];
   const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '');
@@ -45,7 +45,7 @@ export function downloadLeadsCsv(rows: ExportRow[], pin: string, title: string) 
   };
   const lines = rows.map((r) =>
     [
-      r.rank, r.name, r.phone, r.phone_normalized, r.marketing_consent ? 'Yes' : 'No', r.score, r.correct_answers, when(r.joined_at),
+      r.rank, r.name, r.phone, r.phone_normalized, r.email ?? '', r.marketing_consent ? 'Yes' : 'No', r.score, r.correct_answers, when(r.joined_at),
       r.claim_code, when(r.messaged_at), r.prize_given, r.redeemed_where ?? '', when(r.redeemed_at), r.sale_amount ?? '',
     ]
       .map(escape)
