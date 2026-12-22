@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanQuestion, kahootPoints, makePin, percentOf, picksAllowed, rankRows, speakerTitle } from './logic.ts';
+import { callsThatCameTrue, cleanQuestion, kahootPoints, makePin, percentOf, picksAllowed, rankRows, speakerTitle } from './logic.ts';
 
 test('Kahoot points: right answers score 500-1000, faster scores more, wrong scores 0', () => {
-  assert.equal(kahootPoints(true, 0, 20), 1000);
-  assert.equal(kahootPoints(true, 10_000, 20), 750);
-  assert.equal(kahootPoints(true, 20_000, 20), 500);
-  assert.equal(kahootPoints(true, 99_000, 20), 500);
-  assert.equal(kahootPoints(false, 0, 20), 0);
+  assert.equal(kahootPoints(true, 0), 1000);
+  assert.equal(kahootPoints(true, 10_000), 750);
+  assert.equal(kahootPoints(true, 20_000), 500);
+  assert.equal(kahootPoints(true, 99_000), 500);
+  assert.equal(kahootPoints(false, 0), 0);
 });
 
 test('the speaker picks 3, but never everyone in the room', () => {
@@ -30,10 +30,10 @@ test('speaker titles match the approved plan and are all compliments', () => {
 
 test('leaderboard: equal scores share a place', () => {
   const rows = rankRows([
-    { player_id: 'a', name: 'Bayo', avatar_url: null, score: 900, correct: 1 },
-    { player_id: 'b', name: 'Ada', avatar_url: null, score: 900, correct: 1 },
-    { player_id: 'c', name: 'Chidi', avatar_url: null, score: 1500, correct: 2 },
-    { player_id: 'd', name: 'Dami', avatar_url: null, score: 0, correct: 0 },
+    { player_id: 'a', name: 'Bayo', avatar_url: null, score: 900, correct: 1, answered: 2 },
+    { player_id: 'b', name: 'Ada', avatar_url: null, score: 900, correct: 1, answered: 1 },
+    { player_id: 'c', name: 'Chidi', avatar_url: null, score: 1500, correct: 2, answered: 2 },
+    { player_id: 'd', name: 'Dami', avatar_url: null, score: 0, correct: 0, answered: 3 },
   ]);
   assert.deepEqual(rows.map((r) => [r.name, r.rank]), [
     ['Chidi', 1],
@@ -41,6 +41,8 @@ test('leaderboard: equal scores share a place', () => {
     ['Bayo', 2],
     ['Dami', 4],
   ]);
+  // Speaker picked Ada, Dami and Chidi for the top 3: Ada (tied 2nd) and Chidi came true.
+  assert.deepEqual(callsThatCameTrue(['b', 'd', 'c'], rows, 3), ['b', 'c']);
 });
 
 test('question form: blanks dropped, right answer kept, mistakes explained', () => {

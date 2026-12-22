@@ -1,6 +1,8 @@
--- Read the Room: the speaker game for the EmmyTech staff retreat (approved by Emmy, Dec 2026).
--- Staff play a normal Kahoot-style quiz on their phones; the guest speaker never answers, and
--- instead picks which staff will get each question right. Each speaker gets their own game.
+-- Read the Room: the speaker game for the EmmyTech staff retreat (plan approved by Emmy, Dec 2026).
+-- One 60-second race: staff answer as many quiz questions as they can on their phones,
+-- Kahoot-style (right and fast scores more). The guest speaker never answers; before the
+-- race they secretly pick the 3 staff they think will finish in the top 3. Each speaker gets
+-- their own game after their own talk.
 --
 -- New tables only; nothing existing is changed. Every read and write goes through the OS
 -- server (service role) in src/lib/rtr/server.ts, so RLS is on with no policies: the browser
@@ -13,14 +15,13 @@ create table if not exists public.rtr_games (
   speaker_name text not null check (char_length(speaker_name) between 1 and 60),
   -- The speaker's phone link carries this; staff never see it.
   speaker_token uuid not null default gen_random_uuid(),
-  picks_per_question integer not null default 3 check (picks_per_question between 1 and 5),
-  seconds_per_question integer not null default 20 check (seconds_per_question between 5 and 120),
-  -- lobby -> (picking -> question -> reveal -> board) x N -> podium -> finale
-  phase text not null default 'lobby'
-    check (phase in ('lobby', 'picking', 'question', 'reveal', 'board', 'podium', 'finale')),
-  q_index integer not null default -1,
-  q_started_at timestamptz,
-  q_ends_at timestamptz,
+  -- How many staff the speaker picks, and so the top N they are guessing.
+  picks integer not null default 3 check (picks between 1 and 5),
+  race_seconds integer not null default 60 check (race_seconds between 15 and 600),
+  -- lobby -> picking (speaker) -> race -> board -> podium -> finale
+  phase text not null default 'lobby' check (phase in ('lobby', 'picking', 'race', 'board', 'podium', 'finale')),
+  race_started_at timestamptz,
+  race_ends_at timestamptz,
   created_by uuid references public.users(id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -62,13 +63,11 @@ create table if not exists public.rtr_answers (
 
 create table if not exists public.rtr_picks (
   game_id uuid not null references public.rtr_games(id) on delete cascade,
-  position integer not null,
   player_id uuid not null references public.rtr_players(id) on delete cascade,
   created_at timestamptz not null default now(),
-  primary key (game_id, position, player_id)
+  primary key (game_id, player_id)
 );
 
-create index if not exists rtr_questions_game_idx on public.rtr_questions (game_id, position);
 create index if not exists rtr_players_game_idx on public.rtr_players (game_id);
 create index if not exists rtr_answers_player_idx on public.rtr_answers (player_id);
 

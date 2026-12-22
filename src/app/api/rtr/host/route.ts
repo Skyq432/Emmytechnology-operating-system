@@ -17,7 +17,7 @@ function json(body: unknown, init?: ResponseInit) {
   return response;
 }
 
-const ACTIONS: HostAction[] = ['next', 'start_now', 'reveal_now', 'board', 'finale', 'reset', 'free_player'];
+const ACTIONS: HostAction[] = ['start', 'start_now', 'end_now', 'podium', 'finale', 'reset', 'free_player'];
 
 export async function POST(request: Request) {
   const supabase = await createServerClient();

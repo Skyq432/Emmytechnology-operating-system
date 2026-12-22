@@ -27,23 +27,20 @@ export interface RtrView {
   title: string;
   speaker_name: string;
   phase: RtrPhase;
-  /** 0-based question in play (-1 in the lobby). */
-  q_index: number;
   q_count: number;
-  seconds: number;
+  race_seconds: number;
+  /** How many names the speaker picks = the top N they are guessing. */
   picks_allowed: number;
-  q_started_at: string | null;
-  q_ends_at: string | null;
+  race_started_at: string | null;
+  race_ends_at: string | null;
   server_now: string;
   player_count: number;
-  answered_count: number;
-  question: { prompt: string; options: string[] | null } | null;
-  correct: number | null;
-  option_counts: number[] | null;
-  /** The speaker's picks that came true this question. Never the ones that didn't. */
+  /** Answers given so far in the race, by everyone. */
+  answers_total: number;
+  leaderboard: RankedRow[] | null;
+  /** The speaker's picks that came true (finale only). Never the ones that didn't. */
   calls_true: PlayerLite[] | null;
   picks_locked: boolean;
-  leaderboard: RankedRow[] | null;
   speaker: SpeakerScore | null;
   players: PlayerLite[] | null;
   me: {
@@ -52,12 +49,19 @@ export interface RtrView {
     avatar_url: string | null;
     score: number;
     rank: number;
-    /** The choice this phone made for the question in play. */
-    answered: number | null;
-    last: { correct: boolean; points: number; answered: boolean } | null;
+    answered: number;
+    correct: number;
+    /** The question this phone should show now (in order), while the race runs. */
+    next: { index: number; prompt: string; options: string[] } | null;
   } | null;
-  /** The speaker's own locked picks for this question (speaker phone only). */
-  speaker_picks: string[] | null;
+  /** The speaker's own picks with their place right now (speaker phone only). */
+  speaker_picks: (PlayerLite & { rank: number | null })[] | null;
+}
+
+export interface AnswerResult {
+  correct: boolean;
+  correct_index: number;
+  points: number;
 }
 
 export interface HostGameSummary {
@@ -76,8 +80,8 @@ export interface HostGameDetail {
   title: string;
   speaker_name: string;
   speaker_token: string;
-  picks_per_question: number;
-  seconds_per_question: number;
+  picks: number;
+  race_seconds: number;
   phase: RtrPhase;
   questions: QuestionDraft[];
 }

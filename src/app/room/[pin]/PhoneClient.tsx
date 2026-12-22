@@ -1,8 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, Eye, Hourglass, Loader2, Lock, PartyPopper, Sparkles, ThumbsUp, Trophy } from 'lucide-react';
-import type { RtrView, StaffChoice } from '@/lib/rtr/types';
+import { Check, Eye, Flag, Loader2, Lock, PartyPopper, Sparkles, Trophy, X } from 'lucide-react';
+import { FLASH_MS } from '@/lib/rtr/logic';
+import type { AnswerResult, RtrView, StaffChoice } from '@/lib/rtr/types';
 import { Backdrop, Brand, Confetti, Face, Shape, ServerClock, TimerRing, api, ordinal, useNow, usePolledView } from '../ui';
 
 const PLAY = '/api/rtr/play';
@@ -48,11 +49,11 @@ export default function PhoneClient({ pin, speakerToken }: { pin: string; speake
   if (!view) {
     body = error ? <p className="rtr-error">{error}</p> : <Loader2 className="rtr-spin" size={36} aria-label="Loading" />;
   } else if (view.role === 'speaker') {
-    body = <SpeakerPhone key={`${view.q_index}-${view.phase}`} view={view} pin={pin} speakerToken={speakerToken!} clock={clock} onView={setView} />;
+    body = <SpeakerPhone key={view.phase} view={view} pin={pin} speakerToken={speakerToken!} clock={clock} onView={setView} />;
   } else if (view.role === 'guest') {
     body = <JoinScreen view={view} pin={pin} onJoined={saveToken} />;
   } else {
-    body = <StaffPhone key={`${view.q_index}-${view.phase}`} view={view} pin={pin} token={token!} clock={clock} onView={setView} />;
+    body = <StaffPhone key={view.phase} view={view} pin={pin} token={token!} clock={clock} onView={setView} />;
   }
 
   return (
@@ -77,6 +78,19 @@ export default function PhoneClient({ pin, speakerToken }: { pin: string; speake
   );
 }
 
+function Countdown({ startsAt, now, label }: { startsAt: number; now: number; label: string }) {
+  const n = Math.max(1, Math.ceil((startsAt - now) / 1000));
+  return (
+    <>
+      <p className="rtr-kicker">{label}</p>
+      <div className="rtr-bignum" key={n}>
+        {n}
+      </div>
+      <p className="rtr-sub">Get ready…</p>
+    </>
+  );
+}
+
 // ---------------------------------------------------------------------------------------
 // Join: tap your own name and photo from the OS staff list
 // ---------------------------------------------------------------------------------------
@@ -86,16 +100,16 @@ function JoinScreen({ view, pin, onJoined }: { view: RtrView; pin: string; onJoi
   const [chosen, setChosen] = useState<StaffChoice | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const over = view.phase === 'board' || view.phase === 'podium' || view.phase === 'finale';
 
   useEffect(() => {
+    if (over) return;
     api<StaffChoice[]>(PLAY, 'staff', { pin })
       .then(setStaff)
       .catch((e: Error) => setError(e.message));
-  }, [pin]);
+  }, [pin, over]);
 
-  if (view.phase === 'finale') {
-    return <p className="rtr-sub">This game has finished. Thank you for playing!</p>;
-  }
+  if (over) return <p className="rtr-sub">This game has finished. Thank you for playing!</p>;
 
   if (chosen) {
     return (
@@ -103,7 +117,11 @@ function JoinScreen({ view, pin, onJoined }: { view: RtrView; pin: string; onJoi
         <Face name={chosen.name} src={chosen.avatar_url} size={96} />
         <h2 style={{ fontSize: 24 }}>Are you {chosen.name}?</h2>
         <p>Your name and photo will show on the big screen and on {view.speaker_name}&apos;s phone.</p>
-        {error && <p className="rtr-error" style={{ color: '#b91c1c' }}>{error}</p>}
+        {error && (
+          <p className="rtr-error" style={{ color: '#b91c1c' }}>
+            {error}
+          </p>
+        )}
         <button
           className="rtr-btn rtr-btn--gold rtr-btn--block"
           disabled={busy}
@@ -154,19 +172,24 @@ function JoinScreen({ view, pin, onJoined }: { view: RtrView; pin: string; onJoi
 }
 
 // ---------------------------------------------------------------------------------------
-// Staff phone: normal Kahoot
+// Staff phone: one 60-second race, questions one after another
 // ---------------------------------------------------------------------------------------
 
-function StaffPhone({ view, pin, token, clock, onView }: { view: RtrView; pin: string; token: string; clock: ServerClock; onView: (v: RtrView) => void }) {
-  const [sending, setSending] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const timed = view.phase === 'question';
-  const now = useNow(clock, timed);
-  const me = view.me!;
-  const startsAt = view.q_started_at ? Date.parse(view.q_started_at) : 0;
-  const endsAt = view.q_ends_at ? Date.parse(view.q_ends_at) : 0;
+interface Flash extends AnswerResult {
+  choice: number;
+  prompt: string;
+  options: string[];
+  until: number;
+}
 
-  const qLabel = `Question ${view.q_index + 1} of ${view.q_count}`;
+function StaffPhone({ view, pin, token, clock, onView }: { view: RtrView; pin: string; token: string; clock: ServerClock; onView: (v: RtrView) => void }) {
+  const [sending, setSending] = useState(false);
+  const [flash, setFlash] = useState<Flash | null>(null);
+  const [doneUpTo, setDoneUpTo] = useState(-1);
+  const [error, setError] = useState<string | null>(null);
+  const now = useNow(clock, view.phase === 'race');
+  const me = view.me!;
+  const first = view.speaker_name.split(' ')[0];
 
   switch (view.phase) {
     case 'lobby':
@@ -176,7 +199,9 @@ function StaffPhone({ view, pin, token, clock, onView }: { view: RtrView; pin: s
           <div style={{ display: 'grid', gap: 8 }}>
             <p className="rtr-kicker">You&apos;re in</p>
             <h1 className="rtr-h1">Welcome, {me.name.split(' ')[0]}!</h1>
-            <p className="rtr-sub">Look at the big screen. The game starts soon.</p>
+            <p className="rtr-sub">
+              One {view.race_seconds}-second race: answer as many questions as you can. Right and fast scores more.
+            </p>
           </div>
         </>
       );
@@ -187,64 +212,106 @@ function StaffPhone({ view, pin, token, clock, onView }: { view: RtrView; pin: s
             <Eye size={56} />
           </div>
           <div style={{ display: 'grid', gap: 8 }}>
-            <p className="rtr-kicker">{qLabel}</p>
-            <h1 className="rtr-h1">{view.speaker_name} is reading the room…</h1>
-            <p className="rtr-sub">They are guessing who will get this one right. Get ready!</p>
+            <p className="rtr-kicker">Get ready</p>
+            <h1 className="rtr-h1">{first} is reading the room…</h1>
+            <p className="rtr-sub">They are guessing who will finish in the top {view.picks_allowed}. Prove them right!</p>
           </div>
         </>
       );
-    case 'question': {
-      if (now < startsAt) {
-        const n = Math.ceil((startsAt - now) / 1000);
-        return (
-          <>
-            <p className="rtr-kicker">{qLabel}</p>
-            <div className="rtr-bignum" key={n}>{Math.max(1, n)}</div>
-            <p className="rtr-sub">Get ready…</p>
-          </>
-        );
-      }
-      const chosen = me.answered ?? sending;
-      if (chosen !== null && chosen !== undefined) {
-        return (
-          <>
-            <div className="rtr-answers" style={{ maxWidth: 220, gridTemplateColumns: '1fr' }}>
-              <div className={`rtr-answer rtr-o${chosen}`} style={{ minHeight: 100 }}>
-                <Shape i={chosen} />
-                {view.question?.options?.[chosen]}
-              </div>
-            </div>
-            <div style={{ display: 'grid', gap: 8 }}>
-              <h1 className="rtr-h1">{me.answered !== null ? 'Answer locked in' : 'Sending…'}</h1>
-              <p className="rtr-sub">Waiting for everyone else ({view.answered_count} of {view.player_count} answered).</p>
-            </div>
-          </>
-        );
-      }
+    case 'race': {
+      const startsAt = view.race_started_at ? Date.parse(view.race_started_at) : 0;
+      const endsAt = view.race_ends_at ? Date.parse(view.race_ends_at) : 0;
+      if (now < startsAt) return <Countdown startsAt={startsAt} now={now} label="The race starts in" />;
       const left = Math.max(0, (endsAt - now) / 1000);
-      return (
-        <>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14, width: '100%', maxWidth: 560, textAlign: 'left' }}>
-            <TimerRing left={left} total={view.seconds} size={64} />
+      const timer = (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, width: '100%', maxWidth: 560, justifyContent: 'space-between' }}>
+          <TimerRing left={left} total={view.race_seconds} size={64} />
+          <div className="rtr-stat">
             <div>
-              <p className="rtr-kicker">{qLabel}</p>
-              <p style={{ fontWeight: 800, fontSize: 18 }}>{view.question?.prompt}</p>
+              <small>Right</small>
+              <b>
+                {me.correct}/{me.answered}
+              </b>
             </div>
           </div>
-          <div className="rtr-answers">
-            {view.question?.options?.map((o, i) => (
+        </div>
+      );
+
+      if (flash && now < flash.until) {
+        const right = flash.correct;
+        return (
+          <>
+            {timer}
+            <div className="rtr-result" style={{ gap: 8 }}>
+              <div className={`rtr-result-icon ${right ? 'is-right' : 'is-wrong'}`} style={{ width: 80, height: 80 }}>
+                {right ? <Check size={46} strokeWidth={3} /> : <X size={46} strokeWidth={3} />}
+              </div>
+              <h1 className="rtr-h1">{right ? 'Correct!' : 'Not this one'}</h1>
+              {right ? (
+                <p className="rtr-points">+{flash.points.toLocaleString()}</p>
+              ) : (
+                <p className="rtr-sub">
+                  Answer: <b>{flash.options[flash.correct_index]}</b>
+                </p>
+              )}
+            </div>
+          </>
+        );
+      }
+
+      const q = me.next;
+      // The answer went through but the next question has not arrived yet: never show the old one again.
+      if (q && q.index <= doneUpTo) {
+        return (
+          <>
+            {timer}
+            <Loader2 className="rtr-spin" size={36} aria-label="Next question" />
+          </>
+        );
+      }
+      if (!q) {
+        return (
+          <>
+            {timer}
+            <div className="rtr-result">
+              <div className="rtr-result-icon is-right">
+                <Flag size={46} />
+              </div>
+              <h1 className="rtr-h1">You answered them all!</h1>
+              <p className="rtr-sub">Wait for the clock. Look at the big screen.</p>
+            </div>
+          </>
+        );
+      }
+      return (
+        <>
+          {timer}
+          <div style={{ width: '100%', maxWidth: 560, textAlign: 'left' }}>
+            <p className="rtr-kicker">
+              Question {q.index + 1} of {view.q_count}
+            </p>
+            <p style={{ fontWeight: 800, fontSize: 20, marginTop: 4 }}>{q.prompt}</p>
+          </div>
+          <div className="rtr-answers" key={q.index}>
+            {q.options.map((o, i) => (
               <button
                 key={i}
                 className={`rtr-answer rtr-o${i}`}
-                disabled={left <= 0 || sending !== null}
+                disabled={left <= 0 || sending}
                 onClick={async () => {
-                  setSending(i);
+                  setSending(true);
                   setError(null);
                   try {
-                    onView(await api<RtrView>(PLAY, 'answer', { pin, token, q_index: view.q_index, choice: i }, clock));
+                    const result = await api<AnswerResult>(PLAY, 'answer', { pin, token, index: q.index, choice: i });
+                    setFlash({ ...result, choice: i, prompt: q.prompt, options: q.options, until: clock.now() + FLASH_MS });
+                    setDoneUpTo(q.index);
+                    // The next question loads while the green/red shows.
+                    api<RtrView>(PLAY, 'state', { pin, token }, clock).then(onView).catch(() => {});
                   } catch (e) {
                     setError((e as Error).message);
-                    setSending(null);
+                    api<RtrView>(PLAY, 'state', { pin, token }, clock).then(onView).catch(() => {});
+                  } finally {
+                    setSending(false);
                   }
                 }}
               >
@@ -257,30 +324,28 @@ function StaffPhone({ view, pin, token, clock, onView }: { view: RtrView; pin: s
         </>
       );
     }
-    case 'reveal':
-    case 'board': {
-      const last = me.last;
-      const right = Boolean(last?.correct);
+    case 'board':
       return (
         <div className="rtr-result">
-          <div className={`rtr-result-icon ${right ? 'is-right' : 'is-wrong'}`}>
-            {right ? <Check size={56} strokeWidth={3} /> : last?.answered ? <ThumbsUp size={48} /> : <Hourglass size={48} />}
+          <div className="rtr-result-icon is-wrong">
+            <Flag size={48} color="#ffb100" />
           </div>
-          <h1 className="rtr-h1">{right ? 'Correct!' : last?.answered ? 'Not this time' : 'Time ran out'}</h1>
-          {right ? <p className="rtr-points">+{last!.points.toLocaleString()}</p> : <p className="rtr-sub">Keep going, the next one is yours.</p>}
+          <h1 className="rtr-h1">Time&apos;s up!</h1>
           <div className="rtr-stat">
             <div>
               <small>Score</small>
               <b>{me.score.toLocaleString()}</b>
             </div>
             <div>
-              <small>Place</small>
-              <b>{ordinal(me.rank)}</b>
+              <small>Right</small>
+              <b>
+                {me.correct}/{me.answered}
+              </b>
             </div>
           </div>
+          <p className="rtr-sub">Look at the big screen.</p>
         </div>
       );
-    }
     case 'podium':
       return (
         <div className="rtr-result">
@@ -291,7 +356,6 @@ function StaffPhone({ view, pin, token, clock, onView }: { view: RtrView; pin: s
           <p className="rtr-kicker">Final result</p>
           <h1 className="rtr-h1">You finished {ordinal(me.rank)}!</h1>
           <p className="rtr-points">{me.score.toLocaleString()} points</p>
-          <p className="rtr-sub">Look at the big screen for the winners.</p>
         </div>
       );
     case 'finale':
@@ -301,9 +365,19 @@ function StaffPhone({ view, pin, token, clock, onView }: { view: RtrView; pin: s
             <PartyPopper size={50} color="#ffb100" />
           </div>
           <p className="rtr-kicker">Thank you for playing</p>
-          <h1 className="rtr-h1">{view.speaker_name} read the room {view.speaker?.percent ?? 0}%!</h1>
-          {view.speaker && <p className="rtr-sub">Title: {view.speaker.title}</p>}
-          <p className="rtr-sub">You finished {ordinal(me.rank)} with {me.score.toLocaleString()} points.</p>
+          {view.speaker ? (
+            <>
+              <h1 className="rtr-h1">
+                {first} read the room {view.speaker.percent}%!
+              </h1>
+              <p className="rtr-sub">Title: {view.speaker.title}</p>
+            </>
+          ) : (
+            <h1 className="rtr-h1">Thank you, {first}!</h1>
+          )}
+          <p className="rtr-sub">
+            You finished {ordinal(me.rank)} with {me.score.toLocaleString()} points.
+          </p>
         </div>
       );
     default:
@@ -312,21 +386,17 @@ function StaffPhone({ view, pin, token, clock, onView }: { view: RtrView; pin: s
 }
 
 // ---------------------------------------------------------------------------------------
-// Speaker phone: pick who will get it right, never answers
+// Speaker phone: one pick before the race (who finishes top 3), never answers
 // ---------------------------------------------------------------------------------------
 
 function SpeakerPhone({ view, pin, speakerToken, clock, onView }: { view: RtrView; pin: string; speakerToken: string; clock: ServerClock; onView: (v: RtrView) => void }) {
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const timed = view.phase === 'question';
-  const now = useNow(clock, timed);
+  const now = useNow(clock, view.phase === 'race');
   const players = view.players ?? [];
   const need = view.picks_allowed;
   const first = view.speaker_name.split(' ')[0];
-
-  const qLabel = `Question ${view.q_index + 1} of ${view.q_count}`;
-  const tally = view.speaker;
 
   switch (view.phase) {
     case 'lobby':
@@ -339,7 +409,8 @@ function SpeakerPhone({ view, pin, speakerToken, clock, onView }: { view: RtrVie
             <p className="rtr-kicker">Welcome, {first}</p>
             <h1 className="rtr-h1">Your job: read the room</h1>
             <p className="rtr-sub">
-              The team answers each question. You never answer. Before each one, pick the {need || 3} people you think will get it right.
+              The team races for {view.race_seconds} seconds on a quiz. You never answer. Before it starts, you pick the {need || 3} people you
+              think will finish in the top {need || 3}.
             </p>
           </div>
           {players.length > 0 && (
@@ -359,23 +430,14 @@ function SpeakerPhone({ view, pin, speakerToken, clock, onView }: { view: RtrVie
       return (
         <>
           <div style={{ display: 'grid', gap: 4 }}>
-            <p className="rtr-kicker">{qLabel}</p>
-            <h1 className="rtr-h1" style={{ fontSize: 26 }}>Who will get this one right?</h1>
+            <p className="rtr-kicker">Your call</p>
+            <h1 className="rtr-h1" style={{ fontSize: 26 }}>
+              Who will finish in the top {need}?
+            </h1>
+            <p className="rtr-sub" style={{ fontSize: 14, margin: '0 auto' }}>
+              Nobody sees your picks until the end, and only the ones that come true are shown.
+            </p>
           </div>
-          {view.question && (
-            <div className="rtr-qbox">
-              <p>{view.question.prompt}</p>
-              {view.question.options && (
-                <ul>
-                  {view.question.options.map((o, i) => (
-                    <li key={i}>
-                      <Shape i={i} /> {o}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
           <div className="rtr-pick-grid">
             {players.map((p) => {
               const on = picked.includes(p.id);
@@ -406,7 +468,7 @@ function SpeakerPhone({ view, pin, speakerToken, clock, onView }: { view: RtrVie
               setBusy(true);
               setError(null);
               try {
-                onView(await api<RtrView>(PLAY, 'lock', { pin, speaker: speakerToken, q_index: view.q_index, player_ids: picked }, clock));
+                onView(await api<RtrView>(PLAY, 'lock', { pin, speaker: speakerToken, player_ids: picked }, clock));
               } catch (e) {
                 setError((e as Error).message);
                 setBusy(false);
@@ -418,25 +480,26 @@ function SpeakerPhone({ view, pin, speakerToken, clock, onView }: { view: RtrVie
         </>
       );
     }
-    case 'question': {
-      const mine = (view.speaker_picks ?? []).map((id) => players.find((p) => p.id === id)).filter(Boolean);
-      const endsAt = view.q_ends_at ? Date.parse(view.q_ends_at) : 0;
-      const left = Math.max(0, (endsAt - now) / 1000);
+    case 'race': {
+      const startsAt = view.race_started_at ? Date.parse(view.race_started_at) : 0;
+      const endsAt = view.race_ends_at ? Date.parse(view.race_ends_at) : 0;
+      if (now < startsAt) return <Countdown startsAt={startsAt} now={now} label="Locked in. The race starts in" />;
+      const mine = view.speaker_picks ?? [];
       return (
         <>
-          <TimerRing left={left} total={view.seconds} size={84} />
+          <TimerRing left={Math.max(0, (endsAt - now) / 1000)} total={view.race_seconds} size={84} />
           <div style={{ display: 'grid', gap: 8 }}>
-            <p className="rtr-kicker">{qLabel}</p>
-            <h1 className="rtr-h1">{mine.length ? 'Locked in. Watch the room!' : 'The team is answering'}</h1>
-            <p className="rtr-sub">{view.answered_count} of {view.player_count} have answered.</p>
+            <h1 className="rtr-h1">Watch the room!</h1>
+            <p className="rtr-sub">{view.answers_total} answers so far.</p>
           </div>
           {mine.length > 0 && (
             <div className="rtr-calls">
-              <p style={{ fontSize: 13, fontWeight: 700, color: 'rgba(255,255,255,0.75)' }}>Your picks (only you can see this)</p>
+              <p style={{ fontSize: 13, fontWeight: 700, color: 'rgba(255,255,255,0.75)' }}>Your picks right now (only you can see this)</p>
               <div className="rtr-calls-row">
                 {mine.map((p) => (
-                  <span key={p!.id} className="rtr-call" style={{ color: '#fff' }}>
-                    <Face name={p!.name} src={p!.avatar_url} size={30} /> {p!.name.split(' ')[0]}
+                  <span key={p.id} className="rtr-call" style={{ color: '#fff', animation: 'none' }}>
+                    <Face name={p.name} src={p.avatar_url} size={30} /> {p.name.split(' ')[0]}
+                    {p.rank !== null && <b style={{ color: 'var(--gold)' }}>{ordinal(p.rank)}</b>}
                   </span>
                 ))}
               </div>
@@ -445,56 +508,42 @@ function SpeakerPhone({ view, pin, speakerToken, clock, onView }: { view: RtrVie
         </>
       );
     }
-    case 'reveal':
-    case 'board': {
-      const calls = view.calls_true ?? [];
+    case 'board':
       return (
-        <>
-          <div className="rtr-result">
-            <div className={`rtr-result-icon ${calls.length ? 'is-right' : 'is-wrong'}`}>
-              {calls.length ? <Sparkles size={50} /> : <Eye size={50} />}
-            </div>
-            <h1 className="rtr-h1">{calls.length ? `You called it on ${calls.length}!` : 'This room kept you guessing'}</h1>
-            {calls.length > 0 && (
-              <div className="rtr-calls-row">
-                {calls.map((p, i) => (
-                  <span key={p.id} className="rtr-call" style={{ ['--i' as string]: i }}>
-                    <Face name={p.name} src={p.avatar_url} size={30} /> {p.name.split(' ')[0]} <Check size={18} strokeWidth={3} />
-                  </span>
-                ))}
-              </div>
-            )}
+        <div className="rtr-result">
+          <div className="rtr-result-icon is-wrong">
+            <Flag size={48} color="#ffb100" />
           </div>
-          {tally && tally.total > 0 && (
-            <div className="rtr-stat">
-              <div>
-                <small>Calls so far</small>
-                <b>
-                  {tally.right} / {tally.total}
-                </b>
-              </div>
-              <div>
-                <small>Reading</small>
-                <b>{tally.percent}%</b>
-              </div>
-            </div>
-          )}
-        </>
+          <h1 className="rtr-h1">Time&apos;s up!</h1>
+          <p className="rtr-sub">Your result comes at the end, on the big screen.</p>
+        </div>
       );
-    }
     case 'podium':
-    case 'finale':
+    case 'finale': {
+      const s = view.speaker;
       return (
         <div className="rtr-result">
           {view.phase === 'finale' && <Confetti count={70} />}
           <p className="rtr-kicker">Thank you, {first}</p>
-          <p className="rtr-pct" style={{ fontSize: 110 }}>{tally?.percent ?? 0}%</p>
-          <h1 className="rtr-h1">{tally?.title ?? 'Thank you!'}</h1>
-          <p className="rtr-sub">
-            {tally ? `${tally.right} of your ${tally.total} calls came true. ${tally.line}` : ''}
-          </p>
+          {s ? (
+            <>
+              <p className="rtr-pct" style={{ fontSize: 110 }}>
+                {s.percent}%
+              </p>
+              <h1 className="rtr-h1">{s.title}</h1>
+              <p className="rtr-sub">
+                {s.right} of your {s.total} picks finished in the top {s.total}. {s.line}
+              </p>
+            </>
+          ) : (
+            <>
+              <Sparkles size={56} color="#ffb100" />
+              <h1 className="rtr-h1">Thank you for coming!</h1>
+            </>
+          )}
         </div>
       );
+    }
     default:
       return null;
   }

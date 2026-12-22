@@ -36,12 +36,13 @@ export async function POST(request: Request) {
         return json({ ok: true, data: await staffChoices(db, pin) });
       case 'join':
         return json({ ok: true, data: await joinAsStaff(db, pin, str(p.user_id)) });
-      case 'answer':
-        await submitAnswer(db, pin, str(p.token), Number(p.q_index), Number(p.choice));
-        return json({ ok: true, data: await phoneState(db, pin, str(p.token)) });
+      case 'answer': {
+        // Only the result: the phone flashes green/red at once and fetches the next question itself.
+        return json({ ok: true, data: await submitAnswer(db, pin, str(p.token), Number(p.index), Number(p.choice)) });
+      }
       case 'lock': {
         const ids = Array.isArray(p.player_ids) ? p.player_ids.map(str).slice(0, 10) : [];
-        await speakerLock(db, pin, str(p.speaker), Number(p.q_index), ids);
+        await speakerLock(db, pin, str(p.speaker), ids);
         return json({ ok: true, data: await phoneState(db, pin, null, str(p.speaker)) });
       }
       default:
