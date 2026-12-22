@@ -8,6 +8,7 @@ import {
   ContactRound,
   FileText,
   Gamepad2,
+  ScanEye,
   Gauge,
   HandCoins,
   Link2,
@@ -151,7 +152,13 @@ const AMBASSADOR_MARKETING_NAV: ModuleSubNavItem[] = [
 
 const GAME_MARKETING_NAV: ModuleSubNavItem[] = [
   { key: 'game', href: '/modules/marketing/game', label: 'EmmyTechooooo! Game', icon: Gamepad2, exact: true },
+  { key: 'read-the-room', href: '/modules/marketing/read-the-room', label: 'Read the Room', icon: ScanEye },
   { key: 'leads', href: '/modules/marketing/leads', label: 'Leads', icon: MessageCircle },
+];
+
+const READ_THE_ROOM_MARKETING_NAV: ModuleSubNavItem[] = [
+  { key: 'read-the-room', href: '/modules/marketing/read-the-room', label: 'Read the Room', icon: ScanEye, exact: true },
+  { key: 'game', href: '/modules/marketing/game', label: 'EmmyTechooooo! Game', icon: Gamepad2 },
 ];
 
 const SPIN_WHEEL_MARKETING_NAV: ModuleSubNavItem[] = [
@@ -162,10 +169,12 @@ const DEFAULT_MARKETING_NAV: ModuleSubNavItem[] = [
   { key: 'ambassador', href: '/modules/marketing/ambassador', label: 'Ambassador', icon: Users },
   { key: 'spin-wheel', href: '/modules/marketing/spin-wheel', label: 'Spin Wheel', icon: CircleGauge },
   { key: 'game', href: '/modules/marketing/game', label: 'EmmyTechooooo! Game', icon: Gamepad2 },
+  { key: 'read-the-room', href: '/modules/marketing/read-the-room', label: 'Read the Room', icon: ScanEye },
 ];
 
 function buildMarketingNav(pathname: string): ModuleSubNavItem[] {
   if (pathname.startsWith('/modules/marketing/spin-wheel')) return SPIN_WHEEL_MARKETING_NAV;
+  if (pathname.startsWith('/modules/marketing/read-the-room')) return READ_THE_ROOM_MARKETING_NAV;
   if (pathname.startsWith('/modules/marketing/game')) return GAME_MARKETING_NAV;
   if (AMBASSADOR_MARKETING_NAV.some((item) => pathname.startsWith(item.href))) return AMBASSADOR_MARKETING_NAV;
   return DEFAULT_MARKETING_NAV;
