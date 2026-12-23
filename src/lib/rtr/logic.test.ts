@@ -95,3 +95,12 @@ test('join list: test, shared and admin accounts hidden; names tidied; typed nam
   assert.equal(cleanTypedName('b').ok, false);
   assert.equal(cleanTypedName('<b>hi</b>').ok, false);
 });
+
+test('up to 3 picks a question, saved at question + slot * 1000', async () => {
+  const { MAX_PICKS, pickPosition, pickQuestion } = await import('./logic.ts');
+  assert.equal(MAX_PICKS, 3);
+  assert.equal(pickPosition(7, 0), 7);
+  assert.equal(pickPosition(7, 2), 2007);
+  assert.equal(pickQuestion(2007), 7);
+  assert.equal(pickQuestion(24), 24);
+});

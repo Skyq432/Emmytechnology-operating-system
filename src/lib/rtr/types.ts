@@ -41,8 +41,8 @@ export interface RevealInfo {
   counts: number[];
   /** Fastest right answers, up to 3. */
   fastest: { id: string; name: string; seconds: number }[];
-  /** Care rule: only a call that came true is ever shown to the room. */
-  speaker_hit: { name: string; place: number } | null;
+  /** Care rule: only calls that came true are ever shown to the room (up to 3 a question). */
+  speaker_hits: { name: string; place: number }[];
 }
 
 /** One poll of the game, cut down to what that screen may see. */
@@ -83,11 +83,14 @@ export interface RtrView {
   } | null;
   /** Speaker phone only. */
   speaker_me: {
-    /** Their pick for the question on screen. */
+    /** Their picks for the question on screen (up to max_picks). */
+    picks: PlayerLite[];
+    /** Kept for phones still on the one-pick screen: their first pick. */
     pick: PlayerLite | null;
-    /** After the question: where their pick finished among the right answers (null = wrong or no answer). */
-    place: number | null;
-    /** The call came true (place within hit_places). */
+    max_picks: number;
+    /** After the question: how each pick did (place among the right answers, null = wrong or no answer). */
+    results: { id: string; name: string; place: number | null; hit: boolean }[];
+    /** At least one call came true on this question. */
     hit: boolean;
     /** The question has closed and they had picked. */
     closed: boolean;
