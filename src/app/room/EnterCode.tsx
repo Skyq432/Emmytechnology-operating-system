@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowRight } from 'lucide-react';
 import { Backdrop, Brand } from './ui';
+import { ROOM_PATH } from './config';
 
 /** /room: type the 6-number code from the big screen. */
 export default function EnterCode() {
@@ -26,7 +27,7 @@ export default function EnterCode() {
             style={{ display: 'grid', gap: 12, width: '100%', maxWidth: 360 }}
             onSubmit={(e) => {
               e.preventDefault();
-              if (ok) router.push(`/room/${code}`);
+              if (ok) router.push(`${ROOM_PATH}/${code}`);
             }}
           >
             <input
