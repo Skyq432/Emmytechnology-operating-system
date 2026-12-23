@@ -189,9 +189,11 @@ function lite(p: PlayerRow): PlayerLite {
 }
 
 function ranking(all: Loaded): RankedRow[] {
+  // Points for the question still open don't count yet: a score that jumps would give the answer away.
+  const open = all.game.phase === 'question' ? all.game.q_index : -1;
   return rankRows(
     all.players.map((p) => {
-      const mine = all.answers.filter((a) => a.player_id === p.id);
+      const mine = all.answers.filter((a) => a.player_id === p.id && a.position !== open);
       return {
         player_id: p.id,
         name: p.name,
