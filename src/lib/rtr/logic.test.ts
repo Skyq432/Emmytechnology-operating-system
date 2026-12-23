@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanQuestion, fastestRight, hitPlaces, kahootPoints, makePin, nextStep, percentOf, pickPlace, rankRows, speakerTitle } from './logic.ts';
+import { cleanQuestion, cleanTypedName, isHiddenAccount, tidyName, fastestRight, hitPlaces, kahootPoints, makePin, nextStep, percentOf, pickPlace, rankRows, speakerTitle } from './logic.ts';
 
 test('Kahoot points over 10 seconds: right scores 500-1000, faster scores more, wrong scores 0', () => {
   assert.equal(kahootPoints(true, 0), 1000);
@@ -82,4 +82,16 @@ test('question form: blanks dropped, right answer and round kept, mistakes expla
 test('game codes have 6 numbers', () => {
   assert.match(makePin(() => 0), /^[0-9]{6}$/);
   assert.match(makePin(() => 0.999999), /^[0-9]{6}$/);
+});
+
+test('join list: test, shared and admin accounts hidden; names tidied; typed names checked', () => {
+  for (const n of ['testing', 'testing@123', 'Emmy Tech Admin', 'Event Stand', '  ']) assert.equal(isHiddenAccount(n), true, n);
+  for (const n of ['Grace Kayode', 'MUDASHIRU IBRAHIM', 'Oluwadamife Sobowale ', 'sulaimonabdulquddus']) assert.equal(isHiddenAccount(n), false, n);
+  assert.equal(tidyName('MUDASHIRU  IBRAHIM'), 'Mudashiru Ibrahim');
+  assert.equal(tidyName('grace kayode'), 'Grace Kayode');
+  assert.equal(tidyName('Oluwadamife Sobowale '), 'Oluwadamife Sobowale');
+  assert.equal(tidyName("o'neil ade-bayo"), "O'Neil Ade-Bayo");
+  assert.deepEqual(cleanTypedName('  bola   ADE '), { ok: true, name: 'Bola Ade' });
+  assert.equal(cleanTypedName('b').ok, false);
+  assert.equal(cleanTypedName('<b>hi</b>').ok, false);
 });

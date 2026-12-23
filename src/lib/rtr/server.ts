@@ -8,6 +8,9 @@ import {
   QUESTION_SECONDS,
   REVEAL_MS,
   cleanQuestion,
+  cleanTypedName,
+  isHiddenAccount,
+  tidyName,
   fastestRight,
   hitPlaces,
   kahootPoints,
@@ -366,8 +369,9 @@ export async function staffChoices(db: SupabaseClient, pin: string): Promise<Sta
   ]);
   const taken = new Set((must(players, 'load the players') as { user_id: string | null }[]).map((p) => p.user_id));
   return (must(users, 'load the staff list') as { id: string; name: string | null }[])
-    .filter((u) => u.name && u.name.trim())
-    .map((u) => ({ id: u.id, name: u.name!.trim(), taken: taken.has(u.id) }));
+    .filter((u) => u.name && !isHiddenAccount(u.name))
+    .map((u) => ({ id: u.id, name: tidyName(u.name!), taken: taken.has(u.id) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export async function joinAsStaff(db: SupabaseClient, pin: string, userId: string): Promise<{ token: string }> {
@@ -379,14 +383,26 @@ export async function joinAsStaff(db: SupabaseClient, pin: string, userId: strin
     name: string | null;
     role: string;
   } | null;
-  if (!user || !user.name || !(INTERNAL_ROLES as readonly string[]).includes(user.role)) fail('That name is not on the staff list.');
-  const { data, error } = await db
-    .from('rtr_players')
-    .insert({ game_id: game.id, user_id: user.id, name: user.name.trim().slice(0, 60) })
-    .select('token')
-    .single();
+  if (!user || !user.name || isHiddenAccount(user.name) || !(INTERNAL_ROLES as readonly string[]).includes(user.role)) fail('That name is not on the staff list.');
+  return insertPlayer(db, game.id, user.id, tidyName(user.name).slice(0, 60));
+}
+
+/** Staff with no OS login type their own name. */
+export async function joinByName(db: SupabaseClient, pin: string, typed: string): Promise<{ token: string }> {
+  const game = await loadGame(db, { pin });
+  if (game.phase !== 'lobby' && !PLAYING.includes(game.phase)) fail('This game has finished.');
+  const result = cleanTypedName(typed);
+  if (!result.ok) fail(result.error);
+  return insertPlayer(db, game.id, null, result.name);
+}
+
+async function insertPlayer(db: SupabaseClient, gameId: string, userId: string | null, name: string): Promise<{ token: string }> {
+  // Two phones with the same name would confuse the speaker and the board.
+  const same = must(await db.from('rtr_players').select('id').eq('game_id', gameId).ilike('name', name.replace(/[%_\\]/g, '\\$&')), 'check the name') as unknown[];
+  if (same.length) fail(`${name} is already playing on another phone. If that was a mistake, ask the host to free the name.`);
+  const { data, error } = await db.from('rtr_players').insert({ game_id: gameId, user_id: userId, name }).select('token').single();
   if (error) {
-    if (error.code === '23505') fail(`${user.name} is already playing on another phone. If that was a mistake, ask the host to free the name.`);
+    if (error.code === '23505') fail(`${name} is already playing on another phone. If that was a mistake, ask the host to free the name.`);
     must({ data: null, error }, 'join the game');
   }
   return { token: (data as { token: string }).token };

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ServerClock } from '@/lib/game/clock';
+import { ServerClock } from './clock';
 import type { RtrView } from '@/lib/rtr/types';
 
 export { ServerClock };

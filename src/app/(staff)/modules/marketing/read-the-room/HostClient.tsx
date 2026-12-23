@@ -23,6 +23,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { GAME_SITE_URL } from '@/lib/game/host-api';
 import { DEFAULT_ROUND_TITLES, QUESTION_SECONDS, TITLE_BANDS } from '@/lib/rtr/logic';
 import type { HostGameDetail, HostGameSummary, QuestionDraft, RankedRow, RtrView } from '@/lib/rtr/types';
 import { Backdrop, Brand, Confetti, SHAPE_NAMES, ServerClock, Shape, TimerRing, api, useNow, usePolledView } from '../../../../room/ui';
@@ -350,7 +351,6 @@ function BigScreen({ id, onExit, onEdit }: { id: string; onExit: () => void; onE
   const [busy, setBusy] = useState(false);
   const [modal, setModal] = useState<null | 'speaker' | 'players' | 'reset'>(null);
   const [detail, setDetail] = useState<HostGameDetail | null>(null);
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
 
   useEffect(() => {
     api<HostGameDetail>(HOST, 'detail', { id }).then(setDetail).catch(() => {});
@@ -374,8 +374,9 @@ function BigScreen({ id, onExit, onEdit }: { id: string; onExit: () => void; onE
     else el.requestFullscreen?.().catch(() => {});
   };
 
-  const joinUrl = view ? `${origin}/room/${view.pin}` : null;
-  const speakerUrl = view && detail ? `${origin}/room/${view.pin}?s=${detail.speaker_token}` : null;
+  // Phones play on the public website, next to EmmyTechooooo! (emmytechnology.com/play).
+  const joinUrl = view ? `${GAME_SITE_URL}/play/room/${view.pin}` : null;
+  const speakerUrl = view && detail ? `${GAME_SITE_URL}/play/room/${view.pin}?s=${detail.speaker_token}` : null;
   const playing = view && (view.phase === 'question' || view.phase === 'reveal' || view.phase === 'break');
 
   return (

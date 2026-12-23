@@ -77,6 +77,9 @@
 .rtr-person { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 12px 16px; border-radius: 14px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); text-align: left; font-weight: 700; font-size: 16px; }
 .rtr-person:hover:not(:disabled) { background: rgba(255,255,255,0.14); }
 .rtr-person small { margin-left: auto; font-size: 12px; color: rgba(255,255,255,0.6); font-weight: 600; }
+.rtr-person--add { justify-content: center; border-style: dashed; color: var(--gold); }
+.rtr-input { height: 52px; border-radius: 12px; border: 2px solid var(--border); padding: 0 14px; font-size: 18px; color: var(--ink) !important; background: #fff; width: 100%; }
+.rtr-input:focus { outline: none; border-color: var(--primary); }
 .rtr-card { width: 100%; max-width: 440px; background: #fff; color: var(--ink); border-radius: 20px; padding: 22px; box-shadow: 0 24px 60px -20px rgba(0,0,0,0.5); }
 .rtr-card p { color: var(--text); }
 

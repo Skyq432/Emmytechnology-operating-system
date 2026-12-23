@@ -1,11 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, Clock, Eye, Flag, Loader2, Lock, PartyPopper, Sparkles, Trophy, X } from 'lucide-react';
+import { Check, Clock, Eye, Flag, Loader2, Lock, PartyPopper, Pencil, Sparkles, Trophy, X } from 'lucide-react';
 import type { RtrView, StaffChoice } from '@/lib/rtr/types';
 import { Backdrop, Brand, Confetti, Shape, ServerClock, TimerRing, api, ordinal, useNow, usePolledView } from '../ui';
-
-const PLAY = '/api/rtr/play';
+import { PLAY } from '../config';
 
 export default function PhoneClient({ pin, speakerToken }: { pin: string; speakerToken: string | null }) {
   const clock = useMemo(() => new ServerClock(), []);
@@ -100,12 +99,14 @@ function useQuestionClock(view: RtrView, clock: ServerClock) {
 }
 
 // ---------------------------------------------------------------------------------------
-// Join: tap your own name from the OS staff list
+// Join: tap your own name from the OS staff list, or type it if it is not there
 // ---------------------------------------------------------------------------------------
 
 function JoinScreen({ view, pin, onJoined }: { view: RtrView; pin: string; onJoined: (token: string) => void }) {
   const [staff, setStaff] = useState<StaffChoice[] | null>(null);
   const [chosen, setChosen] = useState<StaffChoice | null>(null);
+  const [typing, setTyping] = useState(false);
+  const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const over = view.phase === 'board' || view.phase === 'podium' || view.phase === 'finale';
@@ -118,6 +119,61 @@ function JoinScreen({ view, pin, onJoined }: { view: RtrView; pin: string; onJoi
   }, [pin, over]);
 
   if (over) return <p className="rtr-sub">This game has finished. Thank you for playing!</p>;
+
+  if (typing) {
+    return (
+      <form
+        className="rtr-card"
+        style={{ display: 'grid', gap: 14, textAlign: 'left' }}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setBusy(true);
+          setError(null);
+          try {
+            const r = await api<{ token: string }>(PLAY, 'join', { pin, name: typed });
+            onJoined(r.token);
+          } catch (err) {
+            setError((err as Error).message);
+            setBusy(false);
+          }
+        }}
+      >
+        <h2 style={{ fontSize: 24 }}>Type your name</h2>
+        <p>First name and surname, so the big screen and {view.speaker_name} know who you are.</p>
+        <input
+          className="rtr-input"
+          type="text"
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          maxLength={40}
+          autoFocus
+          autoComplete="name"
+          aria-label="Your name"
+          placeholder="e.g. Bola Adeyemi"
+        />
+        {error && (
+          <p className="rtr-error" style={{ color: '#b91c1c' }}>
+            {error}
+          </p>
+        )}
+        <button className="rtr-btn rtr-btn--gold rtr-btn--block" disabled={busy || typed.trim().length < 2}>
+          {busy ? <Loader2 className="rtr-spin" size={18} /> : <Check size={18} />} Join the game
+        </button>
+        <button
+          type="button"
+          className="rtr-btn rtr-btn--sm"
+          style={{ color: 'var(--primary)' }}
+          onClick={() => {
+            setTyping(false);
+            setError(null);
+          }}
+          disabled={busy}
+        >
+          Back to the list
+        </button>
+      </form>
+    );
+  }
 
   if (chosen) {
     return (
@@ -170,7 +226,15 @@ function JoinScreen({ view, pin, onJoined }: { view: RtrView; pin: string; onJoi
               {s.taken && <small>Already playing</small>}
             </button>
           ))}
-          {staff.length === 0 && <p className="rtr-sub">No staff names found in the OS.</p>}
+          <button
+            className="rtr-person rtr-person--add"
+            onClick={() => {
+              setTyping(true);
+              setError(null);
+            }}
+          >
+            <Pencil size={18} /> My name isn&apos;t here
+          </button>
         </div>
       )}
     </>

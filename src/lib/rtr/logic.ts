@@ -117,6 +117,37 @@ export function nextStep(rounds: number[], index: number): NextStep {
   return { kind: 'question', index: next };
 }
 
+/**
+ * OS accounts that are not real players: test logins, the shared stand account and admin
+ * logins. They never show on the join list.
+ */
+export function isHiddenAccount(name: string): boolean {
+  const n = name.trim().toLowerCase();
+  return !n || n.includes('@') || /\btest/.test(n) || /\badmin\b/.test(n) || n === 'event stand';
+}
+
+/** "MUDASHIRU IBRAHIM" and "grace kayode" show as "Mudashiru Ibrahim" and "Grace Kayode". */
+export function tidyName(raw: string): string {
+  const name = String(raw ?? '').replace(/\s+/g, ' ').trim();
+  // Each word in all capitals or all small letters gets a capital first letter; "McDonald" stays.
+  return name
+    .split(' ')
+    .map((word) => {
+      const letters = word.replace(/[^A-Za-z]/g, '');
+      if (!letters || (letters !== letters.toUpperCase() && letters !== letters.toLowerCase())) return word;
+      return word.toLowerCase().replace(/(^|['-])([a-z])/g, (_, a: string, b: string) => a + b.toUpperCase());
+    })
+    .join(' ');
+}
+
+/** A name typed on the phone by staff who have no OS login. */
+export function cleanTypedName(raw: string): { ok: true; name: string } | { ok: false; error: string } {
+  const name = tidyName(raw).slice(0, 40);
+  if (name.replace(/[^\p{L}]/gu, '').length < 2) return { ok: false, error: 'Type your name (at least 2 letters).' };
+  if (!/^[\p{L}][\p{L} .'-]*$/u.test(name)) return { ok: false, error: 'Use letters only in your name.' };
+  return { ok: true, name };
+}
+
 export function makePin(random: () => number = Math.random): string {
   return String(Math.floor(100000 + random() * 900000));
 }
