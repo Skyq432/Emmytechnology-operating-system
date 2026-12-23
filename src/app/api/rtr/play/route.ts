@@ -14,6 +14,7 @@ const ALLOWED_ORIGINS = [
   'https://emmytechnology.com',
   'https://www.emmytechnology.com',
   'https://emmyetchnologywebsite.netlify.app',
+  'https://emmytechwebsite.netlify.app',
   'http://localhost:3000',
   'http://localhost:3001',
 ];
@@ -22,7 +23,7 @@ function allowedOrigin(origin: string | null): string | null {
   if (!origin) return null;
   if (ALLOWED_ORIGINS.includes(origin)) return origin;
   // Netlify test copies of the website (deploy previews and branch deploys).
-  if (/^https:\/\/[a-z0-9-]+--emmyetchnologywebsite\.netlify\.app$/.test(origin)) return origin;
+  if (/^https:\/\/[a-z0-9-]+--(emmytechwebsite|emmyetchnologywebsite)\.netlify\.app$/.test(origin)) return origin;
   return null;
 }
 
