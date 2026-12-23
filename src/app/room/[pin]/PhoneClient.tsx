@@ -447,16 +447,18 @@ function StaffPhone({ view, pin, token, clock }: { view: RtrView; pin: string; t
 }
 
 // ---------------------------------------------------------------------------------------
-// Speaker phone: on every question, tap the one person who will get it right fastest
+// Speaker phone: on every question, tap up to 3 people who will get it right fastest
 // ---------------------------------------------------------------------------------------
 
 function SpeakerPhone({ view, pin, speakerToken, clock, onView }: { view: RtrView; pin: string; speakerToken: string; clock: ServerClock; onView: (v: RtrView) => void }) {
-  const [tapped, setTapped] = useState<string | null>(null);
+  // Names tapped on this phone, shown at once while the server catches up.
+  const [tapped, setTapped] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const qc = useQuestionClock(view, clock);
   const players = view.players ?? [];
   const first = view.speaker_name.split(' ')[0];
   const sm = view.speaker_me;
+  const max = sm?.max_picks ?? 3;
   const top = view.hit_places;
   const topText = top === 1 ? 'the fastest' : `in the top ${top} fastest`;
 
@@ -471,8 +473,8 @@ function SpeakerPhone({ view, pin, speakerToken, clock, onView }: { view: RtrVie
             <p className="rtr-kicker">Welcome, {first}</p>
             <h1 className="rtr-h1">Your job: read the room</h1>
             <p className="rtr-sub">
-              On every question, tap the one person you think will get it right fastest. Your call comes true if they are right and {topText}.
-              Only the calls that come true are shown to the room.
+              On every question, tap up to {max} people you think will get it right fastest. Each name is a call, and it comes true if that
+              person is right and {topText}. Only the calls that come true are shown to the room.
             </p>
           </div>
           {players.length > 0 && (
@@ -492,7 +494,7 @@ function SpeakerPhone({ view, pin, speakerToken, clock, onView }: { view: RtrVie
 
     case 'question': {
       const q = view.question!;
-      const current = tapped ?? sm?.pick?.id ?? null;
+      const current = tapped ?? (sm?.picks ?? (sm?.pick ? [sm.pick] : [])).map((p) => p.id);
       const closed = qc.open && qc.left <= 0;
       return (
         <>
@@ -511,22 +513,27 @@ function SpeakerPhone({ view, pin, speakerToken, clock, onView }: { view: RtrVie
               <p style={{ fontWeight: 800, fontSize: 17, marginTop: 2 }}>{q.prompt}</p>
             </div>
           </div>
-          <p style={{ fontWeight: 800, fontSize: 18 }}>Who will get this right fastest?</p>
+          <p style={{ fontWeight: 800, fontSize: 18 }}>
+            Who will get this right fastest? <span style={{ color: 'var(--gold)' }}>{current.length} of {max} picked</span>
+          </p>
           <div className="rtr-pick-grid">
             {players.map((p) => {
-              const on = current === p.id;
+              const on = current.includes(p.id);
               return (
                 <button
                   key={p.id}
                   className={`rtr-pick${on ? ' is-on' : ''}`}
                   aria-pressed={on}
-                  disabled={closed}
+                  disabled={closed || (!on && current.length >= max)}
                   onClick={async () => {
-                    setTapped(p.id);
+                    setTapped(on ? current.filter((id) => id !== p.id) : [...current, p.id]);
                     setError(null);
                     try {
-                      onView(await api<RtrView>(PLAY, 'pick', { pin, speaker: speakerToken, index: q.index, player_id: p.id }, clock));
+                      const next = await api<RtrView>(PLAY, 'pick', { pin, speaker: speakerToken, index: q.index, player_id: p.id }, clock);
+                      setTapped(null);
+                      onView(next);
                     } catch (e) {
+                      setTapped(null);
                       setError((e as Error).message);
                     }
                   }}
@@ -539,35 +546,45 @@ function SpeakerPhone({ view, pin, speakerToken, clock, onView }: { view: RtrVie
           </div>
           {error && <p className="rtr-error">{error}</p>}
           <p className="rtr-sub" style={{ fontSize: 14 }}>
-            {current ? 'You can change your pick until the time runs out.' : 'Only you can see your pick.'} {view.answered_now} of {view.player_count} have answered.
+            {current.length ? 'Tap a name again to take it off, until the time runs out.' : 'Only you can see your picks.'} {view.answered_now} of {view.player_count} have
+            answered.
           </p>
         </>
       );
     }
 
     case 'reveal': {
-      const name = sm?.pick?.name.split(' ')[0] ?? '';
+      const results = sm?.results ?? [];
+      const hitCount = results.filter((r) => r.hit).length;
       let icon: React.ReactNode = <Clock size={48} />;
       let headline = 'No pick on this one';
-      let line = 'Get ready for the next question.';
-      if (sm?.closed && sm.hit) {
+      if (sm?.closed && hitCount) {
         icon = <Check size={52} strokeWidth={3} />;
-        headline = 'You called it!';
-        line = `${name} was ${sm.place === 1 ? 'the fastest' : `${ordinal(sm.place!)} fastest`}.`;
-      } else if (sm?.closed && sm.place) {
+        headline = hitCount > 1 ? `You called ${hitCount}!` : 'You called it!';
+      } else if (sm?.closed && results.some((r) => r.place)) {
         icon = <X size={52} strokeWidth={3} />;
         headline = 'So close';
-        line = `${name} was right, but ${ordinal(sm.place)} fastest.`;
       } else if (sm?.closed) {
         icon = <X size={52} strokeWidth={3} />;
         headline = 'Not this time';
-        line = `${name} didn't get this one right.`;
       }
+      const lineFor = (r: (typeof results)[number]) => {
+        const name = r.name.split(' ')[0];
+        if (r.hit) return `${name} was ${r.place === 1 ? 'the fastest' : `${ordinal(r.place!)} fastest`}.`;
+        if (r.place) return `${name} was right, but ${ordinal(r.place)} fastest.`;
+        return `${name} didn't get this one right.`;
+      };
       return (
         <div className="rtr-result">
           <div className={`rtr-result-icon ${sm?.hit ? 'is-right' : 'is-wrong'}`}>{icon}</div>
           <h1 className="rtr-h1">{headline}</h1>
-          <p className="rtr-sub">{line}</p>
+          {results.length === 0 && <p className="rtr-sub">Get ready for the next question.</p>}
+          {results.map((r) => (
+            <p key={r.id} className="rtr-sub" style={r.hit ? { color: 'var(--gold)', fontWeight: 800 } : undefined}>
+              {r.hit ? '✓ ' : ''}
+              {lineFor(r)}
+            </p>
+          ))}
           <p className="rtr-sub" style={{ fontSize: 14 }}>
             Calls so far: {sm?.hits ?? 0} of {sm?.picked ?? 0} (only you can see this)
           </p>

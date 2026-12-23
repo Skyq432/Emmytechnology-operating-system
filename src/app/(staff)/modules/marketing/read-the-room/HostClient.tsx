@@ -694,13 +694,14 @@ function Stage({ view, clock, joinUrl }: { view: RtrView; clock: ServerClock; jo
                 </div>
               ))}
             </div>
-            {r.speaker_hit && (
+            {(r.speaker_hits ?? []).length > 0 && (
               <div className="rtr-hit">
                 <Eye size={34} />
                 <div>
                   <p className="rtr-kicker">{first} called it!</p>
                   <p style={{ fontWeight: 800, fontSize: 'clamp(22px, 2.4vw, 36px)' }}>
-                    {r.speaker_hit.name} <Check size={30} strokeWidth={3} style={{ verticalAlign: 'middle', color: 'var(--gold)' }} />
+                    {r.speaker_hits.map((h) => h.name).join(' & ')}{' '}
+                    <Check size={30} strokeWidth={3} style={{ verticalAlign: 'middle', color: 'var(--gold)' }} />
                   </p>
                 </div>
               </div>

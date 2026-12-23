@@ -5,6 +5,9 @@ import { INTERNAL_ROLES } from '@/lib/auth/roles';
 import {
   DEFAULT_ROUND_TITLES,
   LEAD_IN_MS,
+  MAX_PICKS,
+  pickPosition,
+  pickQuestion,
   QUESTION_SECONDS,
   REVEAL_MS,
   cleanQuestion,
@@ -26,8 +29,9 @@ import {
 } from './logic';
 import type { HostGameDetail, HostGameSummary, LiveQuestion, PlayerLite, RevealInfo, RtrView, StaffChoice } from './types';
 
-// Read the Room server side: two rounds of 10-second questions; the speaker picks one name per
-// question. Everything goes through the service-role client: the phone routes are public (no
+// Read the Room server side: two rounds of 10-second questions; the speaker picks up to
+// MAX_PICKS names per question (kept in rtr_picks, see pickPosition).
+// Everything goes through the service-role client: the phone routes are public (no
 // sign-in), so every phone action proves who it is with a token (player token for staff,
 // speaker token for the speaker); the host route checks for signed-in staff with Marketing
 // access before it gets here. The game moves itself on (question -> reveal -> next question)
@@ -77,6 +81,7 @@ interface AnswerRow {
 interface PickRow {
   position: number;
   player_id: string;
+  created_at?: string;
 }
 
 interface Loaded {
@@ -124,15 +129,29 @@ async function loadAll(db: SupabaseClient, game: GameRow): Promise<Loaded> {
     db.from('rtr_questions').select('position,round,prompt,options,correct').eq('game_id', game.id).order('position'),
     db.from('rtr_players').select('id,name,token,joined_at').eq('game_id', game.id).order('joined_at'),
     db.from('rtr_answers').select('position,player_id,choice,correct,points,ms').eq('game_id', game.id),
-    db.from('rtr_picks').select('position,player_id').eq('game_id', game.id),
+    db.from('rtr_picks').select('position,player_id,created_at').eq('game_id', game.id).order('created_at'),
   ]);
   return {
     game,
     questions: must(questions, 'load the questions') as QuestionRow[],
     players: must(players, 'load the players') as PlayerRow[],
     answers: must(answers, 'load the answers') as AnswerRow[],
-    picks: must(picks, 'load the picks') as PickRow[],
+    picks: cleanPicks(must(picks, 'load the picks') as PickRow[]),
   };
+}
+
+/** Picks per question (slot positions folded back to the question), each name once. */
+function cleanPicks(rows: PickRow[]): PickRow[] {
+  const seen = new Set<string>();
+  const out: PickRow[] = [];
+  for (const row of rows) {
+    const position = pickQuestion(row.position);
+    const key = `${position}:${row.player_id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ ...row, position });
+  }
+  return out;
 }
 
 /** Clock for a question that starts now: it shows alone first, then the answers open. */
@@ -173,8 +192,10 @@ async function tick(db: SupabaseClient, all: Loaded): Promise<Loaded> {
   let patch: Partial<GameRow> | null = null;
   if (game.phase === 'question' && game.q_ends_at && game.q_started_at) {
     const answered = all.answers.filter((a) => a.position === game.q_index).length;
-    const picked = all.picks.some((p) => p.position === game.q_index);
-    const everyone = all.players.length > 0 && answered >= all.players.length && picked && now >= Date.parse(game.q_started_at);
+    // Closes early only once everyone has answered and the speaker has used all their picks.
+    const picked = all.picks.filter((p) => p.position === game.q_index).length;
+    const full = picked >= Math.min(MAX_PICKS, all.players.length);
+    const everyone = all.players.length > 0 && answered >= all.players.length && full && now >= Date.parse(game.q_started_at);
     if (everyone || now >= Date.parse(game.q_ends_at) + 400) patch = { phase: 'reveal', reveal_until: iso(now + REVEAL_MS) };
   } else if (game.phase === 'reveal' && game.reveal_until && now >= Date.parse(game.reveal_until)) {
     patch = afterReveal(all);
@@ -273,14 +294,14 @@ function buildView(all: Loaded, role: Role, me: PlayerRow | null): RtrView {
 
   let reveal: RevealInfo | null = null;
   if (phase === 'reveal' && live) {
-    const call = calls.find((c) => c.position === live.position);
+    const liveHits = calls.filter((c) => c.position === live.position && c.hit).sort((a, b) => a.place! - b.place!);
     reveal = {
       correct_index: live.correct,
       counts: live.options.map((_, i) => liveAnswers.filter((a) => a.choice === i).length),
       fastest: fastestRight(liveAnswers)
         .slice(0, 3)
         .map((a) => ({ id: a.player_id, name: names.get(a.player_id) ?? '', seconds: Math.round(a.ms / 100) / 10 })),
-      speaker_hit: call?.hit ? { name: names.get(call.player_id) ?? '', place: call.place! } : null,
+      speaker_hits: liveHits.map((c) => ({ name: names.get(c.player_id) ?? '', place: c.place! })),
     };
   }
 
@@ -333,13 +354,17 @@ function buildView(all: Loaded, role: Role, me: PlayerRow | null): RtrView {
     };
   }
   if (role === 'speaker') {
-    const pick = live ? picks.find((p) => p.position === live.position) : undefined;
-    const result = phase === 'reveal' && live ? calls.find((c) => c.position === live.position) : undefined;
+    const mine = live ? picks.filter((p) => p.position === live.position).map((p) => ({ id: p.player_id, name: names.get(p.player_id) ?? '' })) : [];
+    const results = phase === 'reveal' && live ? calls.filter((c) => c.position === live.position) : [];
     view.speaker_me = {
-      pick: pick ? { id: pick.player_id, name: names.get(pick.player_id) ?? '' } : null,
-      place: result?.place ?? null,
-      hit: Boolean(result?.hit),
-      closed: Boolean(result),
+      picks: mine,
+      pick: mine[0] ?? null,
+      max_picks: MAX_PICKS,
+      results: results
+        .map((c) => ({ id: c.player_id, name: names.get(c.player_id) ?? '', place: c.place, hit: c.hit }))
+        .sort((a, b) => (a.place ?? 99) - (b.place ?? 99)),
+      hit: results.some((c) => c.hit),
+      closed: results.length > 0,
       hits: hits.length,
       picked: calls.length,
     };
@@ -441,7 +466,10 @@ export async function submitAnswer(db: SupabaseClient, pin: string, token: strin
   return { choice };
 }
 
-/** The speaker's call for the question on screen. They can change it until the question closes. */
+/**
+ * The speaker taps a name for the question on screen: on if it was off, off if it was on.
+ * Up to MAX_PICKS names; they can change them until the question closes.
+ */
 export async function speakerPick(db: SupabaseClient, pin: string, speakerToken: string, index: number, playerId: string): Promise<void> {
   const game = await loadGame(db, { pin });
   if (speakerToken !== game.speaker_token) fail('This speaker link is not for this game.');
@@ -450,10 +478,24 @@ export async function speakerPick(db: SupabaseClient, pin: string, speakerToken:
   if (!isUuid(playerId)) fail('Pick someone from the list.');
   const player = must(await db.from('rtr_players').select('id').eq('game_id', game.id).eq('id', playerId).maybeSingle(), 'find that person');
   if (!player) fail('That person is not in the game any more.');
-  must(
-    await db.from('rtr_picks').upsert({ game_id: game.id, position: index, player_id: playerId, created_at: iso(Date.now()) }, { onConflict: 'game_id,position' }).select('position'),
-    'save your pick',
-  );
+  const slots = Array.from({ length: MAX_PICKS }, (_, slot) => pickPosition(index, slot));
+  const current = must(await db.from('rtr_picks').select('position,player_id').eq('game_id', game.id).in('position', slots), 'load your picks') as PickRow[];
+  const theirs = current.filter((c) => c.player_id === playerId);
+  if (theirs.length) {
+    // Tapped again: take that name off.
+    must(await db.from('rtr_picks').delete().eq('game_id', game.id).in('position', theirs.map((c) => c.position)).select('position'), 'take off your pick');
+    return;
+  }
+  const used = new Set(current.map((c) => c.position));
+  const free = slots.filter((s) => !used.has(s));
+  if (!free.length) fail(`You can pick ${MAX_PICKS} people at most. Tap a name again to take it off.`);
+  for (const position of free) {
+    const { error } = await db.from('rtr_picks').insert({ game_id: game.id, position, player_id: playerId, created_at: iso(Date.now()) });
+    if (!error) return;
+    // Another tap took this slot at the same moment: try the next one.
+    if (error.code !== '23505') must({ data: null, error }, 'save your pick');
+  }
+  fail('Could not save your pick. Tap the name again.');
 }
 
 // ---------------------------------------------------------------------------------------

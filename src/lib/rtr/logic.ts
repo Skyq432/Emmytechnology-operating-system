@@ -2,8 +2,9 @@
 // tests run with plain `node --test`.
 //
 // Format (23 Dec 2026): two rounds of questions, 10 seconds each. Round 1 is about the
-// speaker's talk, round 2 about EmmyTech. While the staff answer, the speaker taps the one
-// person they think will get it right fastest. Names only, no photos.
+// speaker's talk, round 2 about EmmyTech. While the staff answer, the speaker taps up to
+// three people they think will get it right fastest (each name is its own call). Names only,
+// no photos.
 
 export type RtrPhase = 'lobby' | 'question' | 'reveal' | 'break' | 'board' | 'podium' | 'finale';
 
@@ -14,6 +15,25 @@ export const LEAD_IN_MS = 3000;
 export const REVEAL_MS = 5000;
 
 export const QUESTION_SECONDS = 10;
+
+/** The speaker can pick up to this many names on each question (user, 23 Dec 2026). */
+export const MAX_PICKS = 3;
+
+/**
+ * Picks are kept in rtr_picks, whose key is (game, position): pick number `slot` (0, 1, 2) for
+ * question `index` is saved at position index + slot * PICK_STRIDE. Slot 0 is the plain question
+ * number, as in the one-pick version. A game has at most 80 questions, well under the stride.
+ */
+export const PICK_STRIDE = 1000;
+
+export function pickPosition(index: number, slot: number): number {
+  return index + slot * PICK_STRIDE;
+}
+
+/** The question a saved pick belongs to. */
+export function pickQuestion(position: number): number {
+  return position % PICK_STRIDE;
+}
 
 export const DEFAULT_ROUND_TITLES: [string, string] = ['Were you listening?', 'Do you know EmmyTech?'];
 
