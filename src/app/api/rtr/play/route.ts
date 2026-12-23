@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
-import { RtrError, joinAsStaff, phoneState, speakerLock, staffChoices, submitAnswer } from '@/lib/rtr/server';
+import { RtrError, joinAsStaff, phoneState, speakerPick, staffChoices, submitAnswer } from '@/lib/rtr/server';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -36,15 +36,12 @@ export async function POST(request: Request) {
         return json({ ok: true, data: await staffChoices(db, pin) });
       case 'join':
         return json({ ok: true, data: await joinAsStaff(db, pin, str(p.user_id)) });
-      case 'answer': {
-        // Only the result: the phone flashes green/red at once and fetches the next question itself.
+      case 'answer':
+        // Only "locked in": right or wrong shows on every phone together when the question closes.
         return json({ ok: true, data: await submitAnswer(db, pin, str(p.token), Number(p.index), Number(p.choice)) });
-      }
-      case 'lock': {
-        const ids = Array.isArray(p.player_ids) ? p.player_ids.map(str).slice(0, 10) : [];
-        await speakerLock(db, pin, str(p.speaker), ids);
+      case 'pick':
+        await speakerPick(db, pin, str(p.speaker), Number(p.index), str(p.player_id));
         return json({ ok: true, data: await phoneState(db, pin, null, str(p.speaker)) });
-      }
       default:
         return json({ ok: false, error: 'Unknown action.' }, { status: 400 });
     }

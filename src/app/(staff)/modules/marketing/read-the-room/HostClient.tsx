@@ -17,13 +17,15 @@ import {
   RotateCcw,
   Save,
   SkipForward,
+  Square,
   Trash2,
   Trophy,
   Users,
   X,
 } from 'lucide-react';
+import { DEFAULT_ROUND_TITLES, QUESTION_SECONDS, TITLE_BANDS } from '@/lib/rtr/logic';
 import type { HostGameDetail, HostGameSummary, QuestionDraft, RankedRow, RtrView } from '@/lib/rtr/types';
-import { Backdrop, Brand, Confetti, Face, SHAPE_NAMES, ServerClock, Shape, TimerRing, api, useNow, usePolledView } from '../../../../room/ui';
+import { Backdrop, Brand, Confetti, SHAPE_NAMES, ServerClock, Shape, TimerRing, api, useNow, usePolledView } from '../../../../room/ui';
 
 const HOST = '/api/rtr/host';
 
@@ -38,9 +40,9 @@ export default function HostClient() {
 
 const PHASE_LABEL: Record<string, string> = {
   lobby: 'Ready',
-  picking: 'Playing',
   question: 'Playing',
   reveal: 'Playing',
+  break: 'Playing',
   board: 'Playing',
   podium: 'Finished',
   finale: 'Finished',
@@ -66,7 +68,7 @@ function GameList({ onOpen, onEdit }: { onOpen: (id: string) => void; onEdit: (i
       <div className="rtr-ed-row" style={{ justifyContent: 'space-between', marginBottom: 18 }}>
         <div>
           <h1>Read the Room</h1>
-          <p className="rtr-ed-sub">The speaker game. Staff race for 60 seconds on a quiz; the speaker guesses who will finish in the top 3.</p>
+          <p className="rtr-ed-sub">The speaker game. Two rounds of quick questions; on each one the speaker guesses who will get it right fastest.</p>
         </div>
         <button className="rtr-ed-btn rtr-ed-btn--primary" onClick={() => onEdit(null)}>
           <Plus size={16} /> New game
@@ -77,7 +79,7 @@ function GameList({ onOpen, onEdit }: { onOpen: (id: string) => void; onEdit: (i
       {games && games.length === 0 && (
         <div className="rtr-ed-card" style={{ textAlign: 'center', padding: 36 }}>
           <p style={{ fontWeight: 700, fontSize: 17 }}>No games yet</p>
-          <p className="rtr-ed-sub" style={{ marginBottom: 16 }}>Make one game for each speaker: their name and about 20 short questions for the 60-second race.</p>
+          <p className="rtr-ed-sub" style={{ marginBottom: 16 }}>Make one game for each speaker: 10 questions about their talk and 10 about EmmyTech.</p>
           <button className="rtr-ed-btn rtr-ed-btn--primary" onClick={() => onEdit(null)}>
             <Plus size={16} /> New game
           </button>
@@ -110,18 +112,23 @@ function GameList({ onOpen, onEdit }: { onOpen: (id: string) => void; onEdit: (i
 }
 
 // ---------------------------------------------------------------------------------------
-// Editor: a form for each question (forms first, as the user asked for game editors)
+// Editor: a form for each question, in two rounds (forms first, as the user asked for game editors)
 // ---------------------------------------------------------------------------------------
 
-const blankQuestion = (): QuestionDraft => ({ prompt: '', options: ['', '', '', ''], correct: -1 });
+type Draft = Omit<QuestionDraft, 'round'>;
+const blankQuestion = (): Draft => ({ prompt: '', options: ['', '', '', ''], correct: -1 });
+const blanks = (n: number) => Array.from({ length: n }, blankQuestion);
+const isFilled = (q: Draft) => Boolean(q.prompt.trim() || q.options.some((o) => o.trim()));
+
+const ROUND_HINTS = ["Questions about the speaker's talk. Fill them in before the event, or during the talk.", 'Questions about EmmyTech: our shop, products, services and story.'];
 
 function Editor({ id, onDone, onBack }: { id: string | null; onDone: (id: string | null) => void; onBack: () => void }) {
   const [loading, setLoading] = useState(Boolean(id));
   const [title, setTitle] = useState('Read the Room');
   const [speaker, setSpeaker] = useState('');
-  const [picks, setPicks] = useState(3);
-  const [seconds, setSeconds] = useState(60);
-  const [questions, setQuestions] = useState<QuestionDraft[]>(() => Array.from({ length: 20 }, blankQuestion));
+  const [seconds, setSeconds] = useState(QUESTION_SECONDS);
+  const [roundTitles, setRoundTitles] = useState<[string, string]>([...DEFAULT_ROUND_TITLES]);
+  const [rounds, setRounds] = useState<[Draft[], Draft[]]>(() => [blanks(10), blanks(10)]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -132,25 +139,31 @@ function Editor({ id, onDone, onBack }: { id: string | null; onDone: (id: string
       .then((d) => {
         setTitle(d.title);
         setSpeaker(d.speaker_name);
-        setPicks(d.picks);
-        setSeconds(d.race_seconds);
-        setQuestions(d.questions.length ? d.questions.map((q) => ({ ...q, options: [...q.options, '', '', ''].slice(0, 4) })) : [blankQuestion()]);
+        setSeconds(d.question_seconds);
+        setRoundTitles(d.round_titles);
+        const pad = (r: 1 | 2) => {
+          const list = d.questions.filter((q) => q.round === r).map((q) => ({ prompt: q.prompt, options: [...q.options, '', '', ''].slice(0, 4), correct: q.correct }));
+          return list.length ? list : blanks(1);
+        };
+        setRounds([pad(1), pad(2)]);
       })
       .catch((e: Error) => setError(e.message))
       .finally(() => setLoading(false));
   }, [id]);
 
-  const update = (i: number, patch: Partial<QuestionDraft>) => setQuestions((qs) => qs.map((q, j) => (j === i ? { ...q, ...patch } : q)));
-  const move = (i: number, d: number) =>
-    setQuestions((qs) => {
+  const setRound = (r: 0 | 1, fn: (qs: Draft[]) => Draft[]) => setRounds((cur) => (r === 0 ? [fn(cur[0]), cur[1]] : [cur[0], fn(cur[1])]));
+  const update = (r: 0 | 1, i: number, patch: Partial<Draft>) => setRound(r, (qs) => qs.map((q, j) => (j === i ? { ...q, ...patch } : q)));
+  const move = (r: 0 | 1, i: number, d: number) =>
+    setRound(r, (qs) => {
       const next = [...qs];
       const [q] = next.splice(i, 1);
       next.splice(i + d, 0, q!);
       return next;
     });
 
-  // Untouched blank questions are left out, so 10 empty slots never block saving.
-  const filled = questions.filter((q) => q.prompt.trim() || q.options.some((o) => o.trim()));
+  // Untouched blank questions are left out, so empty slots never block saving.
+  const filled = [rounds[0].filter(isFilled), rounds[1].filter(isFilled)] as const;
+  const total = filled[0].length + filled[1].length;
 
   const save = async (open: boolean) => {
     setSaving(true);
@@ -160,9 +173,9 @@ function Editor({ id, onDone, onBack }: { id: string | null; onDone: (id: string
         id,
         title,
         speaker_name: speaker,
-        picks,
-        race_seconds: seconds,
-        questions: filled,
+        question_seconds: seconds,
+        round_titles: roundTitles,
+        questions: [...filled[0].map((q) => ({ ...q, round: 1 })), ...filled[1].map((q) => ({ ...q, round: 2 }))],
       });
       onDone(open ? r.id : null);
     } catch (e) {
@@ -187,7 +200,7 @@ function Editor({ id, onDone, onBack }: { id: string | null; onDone: (id: string
         </button>
         <div>
           <h1>{id ? 'Edit game' : 'New game'}</h1>
-          <p className="rtr-ed-sub">One game for each speaker. Keep questions short: staff answer as many as they can in the race. About 20 is right for 60 seconds, so nobody runs out.</p>
+          <p className="rtr-ed-sub">One game for each speaker. Keep questions and answers short: everyone has {seconds} seconds to read and answer.</p>
         </div>
       </div>
 
@@ -201,67 +214,86 @@ function Editor({ id, onDone, onBack }: { id: string | null; onDone: (id: string
           <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80} />
         </label>
         <label>
-          Top names the speaker picks
-          <input type="number" min={1} max={5} value={picks} onChange={(e) => setPicks(Number(e.target.value))} />
-        </label>
-        <label>
-          Race length (seconds)
-          <input type="number" min={15} max={600} value={seconds} onChange={(e) => setSeconds(Number(e.target.value))} />
+          Seconds per question
+          <input type="number" min={5} max={60} value={seconds} onChange={(e) => setSeconds(Number(e.target.value))} />
         </label>
       </div>
 
-      {questions.map((q, i) => (
-        <div key={i} className="rtr-ed-card rtr-ed-q">
-          <div className="rtr-ed-qhead">
-            Question {i + 1}
-            <span className="rtr-ed-tools">
-              <button className="rtr-ed-icon" onClick={() => move(i, -1)} disabled={i === 0} aria-label="Move up">
-                <ArrowUp size={16} />
-              </button>
-              <button className="rtr-ed-icon" onClick={() => move(i, 1)} disabled={i === questions.length - 1} aria-label="Move down">
-                <ArrowDown size={16} />
-              </button>
-              <button className="rtr-ed-icon" onClick={() => setQuestions((qs) => qs.filter((_, j) => j !== i))} disabled={questions.length === 1} aria-label="Delete question">
-                <Trash2 size={16} />
-              </button>
-            </span>
+      {([0, 1] as const).map((r) => (
+        <section key={r} style={{ display: 'grid', gap: 12 }}>
+          <div className="rtr-ed-card rtr-ed-round">
+            <span className="rtr-ed-roundno">Round {r + 1}</span>
+            <label style={{ flex: 1 }}>
+              Round name (shown on the big screen)
+              <input
+                type="text"
+                value={roundTitles[r]}
+                maxLength={60}
+                onChange={(e) => setRoundTitles((cur) => (r === 0 ? [e.target.value, cur[1]] : [cur[0], e.target.value]))}
+              />
+            </label>
+            <p className="rtr-ed-sub" style={{ flexBasis: '100%', margin: 0 }}>
+              {ROUND_HINTS[r]} {filled[r].length} ready.
+            </p>
           </div>
-          <label>
-            Question
-            <input type="text" value={q.prompt} maxLength={200} onChange={(e) => update(i, { prompt: e.target.value })} />
-          </label>
-          <div className="rtr-ed-opts">
-            {q.options.map((o, k) => (
-              <div key={k} className={`rtr-ed-opt${q.correct === k ? ' is-right' : ''}`}>
-                <span className={`rtr-o${k}`} style={{ borderRadius: 8, width: 30, height: 30, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}>
-                  <Shape i={k} />
+
+          {rounds[r].map((q, i) => (
+            <div key={i} className="rtr-ed-card rtr-ed-q">
+              <div className="rtr-ed-qhead">
+                Round {r + 1} · Question {i + 1}
+                <span className="rtr-ed-tools">
+                  <button className="rtr-ed-icon" onClick={() => move(r, i, -1)} disabled={i === 0} aria-label="Move up">
+                    <ArrowUp size={16} />
+                  </button>
+                  <button className="rtr-ed-icon" onClick={() => move(r, i, 1)} disabled={i === rounds[r].length - 1} aria-label="Move down">
+                    <ArrowDown size={16} />
+                  </button>
+                  <button className="rtr-ed-icon" onClick={() => setRound(r, (qs) => qs.filter((_, j) => j !== i))} disabled={rounds[r].length === 1} aria-label="Delete question">
+                    <Trash2 size={16} />
+                  </button>
                 </span>
-                <input
-                  type="text"
-                  value={o}
-                  maxLength={60}
-                  aria-label={`Answer ${k + 1} (${SHAPE_NAMES[k]})`}
-                  onChange={(e) => update(i, { options: q.options.map((x, m) => (m === k ? e.target.value : x)) })}
-                />
-                <label className="rtr-ed-right">
-                  <input type="radio" name={`right-${i}`} checked={q.correct === k} onChange={() => update(i, { correct: k })} />
-                  Right
-                </label>
               </div>
-            ))}
-          </div>
-          <p className="rtr-ed-sub" style={{ fontSize: 12 }}>Fill 2 to 4 answers and tick the right one. Empty answers are left out.</p>
-        </div>
+              <label>
+                Question
+                <input type="text" value={q.prompt} maxLength={200} onChange={(e) => update(r, i, { prompt: e.target.value })} />
+              </label>
+              <div className="rtr-ed-opts">
+                {q.options.map((o, k) => (
+                  <div key={k} className={`rtr-ed-opt${q.correct === k ? ' is-right' : ''}`}>
+                    <span className={`rtr-o${k}`} style={{ borderRadius: 8, width: 30, height: 30, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}>
+                      <Shape i={k} />
+                    </span>
+                    <input
+                      type="text"
+                      value={o}
+                      maxLength={60}
+                      aria-label={`Answer ${k + 1} (${SHAPE_NAMES[k]})`}
+                      onChange={(e) => update(r, i, { options: q.options.map((x, m) => (m === k ? e.target.value : x)) })}
+                    />
+                    <label className="rtr-ed-right">
+                      <input type="radio" name={`right-${r}-${i}`} checked={q.correct === k} onChange={() => update(r, i, { correct: k })} />
+                      Right
+                    </label>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+
+          <button className="rtr-ed-btn" style={{ justifySelf: 'start' }} onClick={() => setRound(r, (qs) => [...qs, blankQuestion()])} disabled={rounds[r].length >= 40}>
+            <Plus size={16} /> Add a question to round {r + 1}
+          </button>
+        </section>
       ))}
 
-      <button className="rtr-ed-btn" style={{ justifySelf: 'start' }} onClick={() => setQuestions((qs) => [...qs, blankQuestion()])} disabled={questions.length >= 80}>
-        <Plus size={16} /> Add a question
-      </button>
+      <p className="rtr-ed-sub" style={{ fontSize: 13 }}>
+        Fill 2 to 4 answers and tick the right one. Empty answers and empty questions are left out. If a round has no questions, the game skips it.
+      </p>
 
       {error && <p className="rtr-ed-error">{error}</p>}
       <div className="rtr-ed-row" style={{ position: 'sticky', bottom: 0, background: 'var(--background, #fff)', padding: '12px 0', borderTop: '1px solid #e2e8f0' }}>
         <span className="rtr-ed-sub" style={{ marginRight: 'auto' }}>
-          {filled.length} question{filled.length === 1 ? '' : 's'} ready
+          {total} question{total === 1 ? '' : 's'} ready ({filled[0].length} + {filled[1].length})
         </span>
         {id && !confirmDelete && (
           <button className="rtr-ed-btn rtr-ed-btn--danger" onClick={() => setConfirmDelete(true)} disabled={saving}>
@@ -344,6 +376,7 @@ function BigScreen({ id, onExit, onEdit }: { id: string; onExit: () => void; onE
 
   const joinUrl = view ? `${origin}/room/${view.pin}` : null;
   const speakerUrl = view && detail ? `${origin}/room/${view.pin}?s=${detail.speaker_token}` : null;
+  const playing = view && (view.phase === 'question' || view.phase === 'reveal' || view.phase === 'break');
 
   return (
     <div className="rtr">
@@ -360,7 +393,7 @@ function BigScreen({ id, onExit, onEdit }: { id: string; onExit: () => void; onE
         {!view ? (
           <main className="rtr-stage">{error ? <p className="rtr-error">{error}</p> : <Loader2 className="rtr-spin" size={40} />}</main>
         ) : (
-          <Stage view={view} clock={clock} joinUrl={joinUrl} />
+          <Stage key={`${view.phase}:${view.question?.index ?? ''}`} view={view} clock={clock} joinUrl={joinUrl} />
         )}
       </div>
 
@@ -379,6 +412,11 @@ function BigScreen({ id, onExit, onEdit }: { id: string; onExit: () => void; onE
                 <Pencil size={15} /> Questions
               </button>
             </>
+          )}
+          {playing && (
+            <button className="rtr-btn rtr-btn--ghost rtr-btn--sm" onClick={() => act('end_now')} disabled={busy} title="Stop here and go to the results">
+              <Square size={14} /> End game
+            </button>
           )}
           <button className="rtr-btn rtr-btn--ghost rtr-btn--sm" onClick={() => setModal('players')}>
             <Users size={15} /> {view.player_count}
@@ -410,7 +448,6 @@ function BigScreen({ id, onExit, onEdit }: { id: string; onExit: () => void; onE
                 {(view.players ?? []).length === 0 && <p>Nobody has joined yet.</p>}
                 {(view.players ?? []).map((p) => (
                   <div key={p.id} className="rtr-modal-row">
-                    <Face name={p.name} src={p.avatar_url} size={34} />
                     {p.name}
                     <button onClick={() => act('free_player', { player_id: p.id })} disabled={busy}>
                       Free this name
@@ -477,49 +514,42 @@ function SpeakerLink({ url, name }: { url: string | null; name: string }) {
 }
 
 function DockMain({ view, busy, act }: { view: RtrView; busy: boolean; act: (a: string) => void }) {
-  const b = (label: string, action: string, icon: React.ReactNode, disabled = false) => (
+  const gold = (label: string, action: string, icon: React.ReactNode, disabled = false) => (
     <button className="rtr-btn rtr-btn--gold rtr-btn--sm" onClick={() => act(action)} disabled={busy || disabled}>
       {busy ? <Loader2 className="rtr-spin" size={15} /> : icon} {label}
     </button>
   );
+  const ghost = (label: string, action: string) => (
+    <button className="rtr-btn rtr-btn--ghost rtr-btn--sm" onClick={() => act(action)} disabled={busy}>
+      <SkipForward size={15} /> {label}
+    </button>
+  );
   switch (view.phase) {
     case 'lobby':
-      return b('Start the game', 'start', <Play size={15} />, view.player_count < 2 || view.q_count === 0);
-    case 'picking':
-      return (
-        <>
-          <span className="rtr-note">Waiting for the speaker to lock in…</span>
-          <button className="rtr-btn rtr-btn--ghost rtr-btn--sm" onClick={() => act('start_now')} disabled={busy}>
-            <SkipForward size={15} /> Start without picks
-          </button>
-        </>
-      );
-    case 'race':
-      return (
-        <button className="rtr-btn rtr-btn--ghost rtr-btn--sm" onClick={() => act('end_now')} disabled={busy}>
-          <SkipForward size={15} /> End the race now
-        </button>
-      );
+      return gold('Start the game', 'start', <Play size={15} />, view.player_count < 2 || view.q_count === 0);
+    case 'question':
+      return ghost('Close this question', 'skip');
+    case 'reveal':
+      return ghost('Next now', 'skip');
+    case 'break':
+      return gold(`Start round 2`, 'next_round', <Play size={15} />);
     case 'board':
-      return b('See the winners', 'podium', <Trophy size={15} />);
+      return gold('See the winners', 'podium', <Trophy size={15} />);
     case 'podium':
-      return b("Speaker's score", 'finale', <Eye size={15} />);
+      return gold("Speaker's score", 'finale', <Eye size={15} />);
     default:
       return null;
   }
 }
 
-function Board({ rows, live }: { rows: RankedRow[]; live?: boolean }) {
+function Board({ rows }: { rows: RankedRow[] }) {
   return (
     <div className="rtr-board">
       {rows.slice(0, 8).map((r, i) => (
-        <div key={r.player_id} className={`rtr-row${r.rank === 1 && r.score > 0 ? ' is-top' : ''}`} style={{ ['--i' as string]: live ? 0 : i, animation: live ? 'none' : undefined }}>
+        <div key={r.player_id} className={`rtr-row${r.rank === 1 && r.score > 0 ? ' is-top' : ''}`} style={{ ['--i' as string]: i }}>
           <span className="rtr-rank">{r.rank}</span>
-          <Face name={r.name} src={r.avatar_url} size={44} />
           {r.name}
-          <span style={{ marginLeft: 'auto', fontSize: '0.7em', opacity: 0.7, fontWeight: 600 }}>
-            {r.correct}/{r.answered} right
-          </span>
+          <span style={{ marginLeft: 'auto', fontSize: '0.7em', opacity: 0.7, fontWeight: 600 }}>{r.correct} right</span>
           <span className="rtr-score" style={{ marginLeft: 18 }}>
             {r.score.toLocaleString()}
           </span>
@@ -530,9 +560,11 @@ function Board({ rows, live }: { rows: RankedRow[]; live?: boolean }) {
 }
 
 function Stage({ view, clock, joinUrl }: { view: RtrView; clock: ServerClock; joinUrl: string | null }) {
-  const now = useNow(clock, view.phase === 'race');
+  const now = useNow(clock, view.phase === 'question');
   const qr = useQr(view.phase === 'lobby' ? joinUrl : null);
   const first = view.speaker_name.split(' ')[0];
+  const [t1, t2] = view.round_titles;
+  const [n1, n2] = view.round_sizes;
 
   switch (view.phase) {
     case 'lobby':
@@ -550,12 +582,15 @@ function Stage({ view, clock, joinUrl }: { view: RtrView; clock: ServerClock; jo
               </h1>
               <p className="rtr-url">Scan the code, or go to {joinUrl?.replace(/^https?:\/\//, '').replace(/\/room\/.*/, '/room')} and type</p>
               <p className="rtr-pin">{view.pin}</p>
+              <p className="rtr-sub" style={{ maxWidth: 'none' }}>
+                {[n1 > 0 ? `Round 1: ${t1} (${n1})` : '', n2 > 0 ? `Round 2: ${t2} (${n2})` : ''].filter(Boolean).join(' · ')} · {view.question_seconds} seconds a question
+              </p>
             </div>
           </div>
           <div className="rtr-faces">
             {(view.players ?? []).map((p) => (
               <span key={p.id} className="rtr-tag">
-                <Face name={p.name} src={p.avatar_url} size={40} /> {p.name.split(' ')[0]}
+                {p.name}
               </span>
             ))}
             {(view.players ?? []).length === 0 && (
@@ -567,45 +602,126 @@ function Stage({ view, clock, joinUrl }: { view: RtrView; clock: ServerClock; jo
         </main>
       );
 
-    case 'picking':
-      return (
-        <main className="rtr-stage">
-          <div className="rtr-eye">
-            <Eye size={60} />
-          </div>
-          <p className="rtr-stage-q">{first} is reading the room</p>
-          <p className="rtr-sub" style={{ maxWidth: 'none', fontSize: 'clamp(18px, 1.8vw, 28px)' }}>
-            Who will finish in the top {view.picks_allowed}? Then it&apos;s a {view.race_seconds}-second race.
-          </p>
-        </main>
-      );
-
-    case 'race': {
-      const startsAt = view.race_started_at ? Date.parse(view.race_started_at) : 0;
-      const endsAt = view.race_ends_at ? Date.parse(view.race_ends_at) : 0;
-      if (now < startsAt) {
-        const n = Math.max(1, Math.ceil((startsAt - now) / 1000));
+    case 'question': {
+      const q = view.question!;
+      const opens = q.opens_at ? Date.parse(q.opens_at) : 0;
+      const closes = q.closes_at ? Date.parse(q.closes_at) : 0;
+      if (now < opens) {
+        // The question on its own first; the first question of a round also shows the round name.
         return (
           <main className="rtr-stage">
-            <p className="rtr-kicker">{view.race_seconds}-second race</p>
-            <div className="rtr-bignum" key={n}>
-              {n}
-            </div>
+            {q.number === 1 ? (
+              <p className="rtr-round-title">
+                Round {q.round}: <span>{q.round_title}</span>
+              </p>
+            ) : (
+              <p className="rtr-kicker">
+                Round {q.round} · Question {q.number} of {q.round_size}
+              </p>
+            )}
+            <p className="rtr-stage-q">{q.prompt}</p>
+            <div className="rtr-loadbar" style={{ ['--d' as string]: `${Math.max(0, opens - now)}ms` }} />
           </main>
         );
       }
       return (
-        <main className="rtr-stage" style={{ justifyContent: 'flex-start', paddingTop: '1vh' }}>
+        <main className="rtr-stage" style={{ justifyContent: 'flex-start', paddingTop: '2vh' }}>
+          <p className="rtr-kicker">
+            Round {q.round} · Question {q.number} of {q.round_size}
+          </p>
+          <p className="rtr-stage-q" style={{ animation: 'none' }}>
+            {q.prompt}
+          </p>
           <div className="rtr-qmeta">
-            <TimerRing left={Math.max(0, (endsAt - now) / 1000)} total={view.race_seconds} size={130} />
+            <TimerRing left={Math.max(0, (closes - now) / 1000)} total={view.question_seconds} size={120} />
             <div className="rtr-stat">
               <div>
                 <small>Answers</small>
-                <b>{view.answers_total}</b>
+                <b>
+                  {view.answered_now}/{view.player_count}
+                </b>
               </div>
             </div>
           </div>
-          <Board rows={view.leaderboard ?? []} live />
+          <div className="rtr-answers">
+            {q.options.map((o, i) => (
+              <div key={i} className={`rtr-answer rtr-o${i}`} style={{ ['--i' as string]: i }}>
+                <Shape i={i} />
+                {o}
+              </div>
+            ))}
+          </div>
+          <p className="rtr-sub" style={{ maxWidth: 'none' }}>
+            {first} is calling who gets this right fastest…
+          </p>
+        </main>
+      );
+    }
+
+    case 'reveal': {
+      const q = view.question!;
+      const r = view.reveal;
+      if (!r) return <main className="rtr-stage" />;
+      return (
+        <main className="rtr-stage" style={{ justifyContent: 'flex-start', paddingTop: '2vh' }}>
+          <p className="rtr-stage-q" style={{ fontSize: 'clamp(24px, 3vw, 44px)', animation: 'none' }}>
+            {q.prompt}
+          </p>
+          <div className="rtr-answers">
+            {q.options.map((o, i) => (
+              <div key={i} className={`rtr-answer rtr-o${i}${i === r.correct_index ? ' is-right' : ' is-dim'}`} style={{ ['--i' as string]: 0, animation: 'none' }}>
+                <Shape i={i} />
+                {o}
+                <span className="rtr-count">
+                  {i === r.correct_index && <Check size={28} strokeWidth={3} style={{ verticalAlign: 'middle', marginRight: 6 }} />}
+                  {r.counts[i] ?? 0}
+                </span>
+              </div>
+            ))}
+          </div>
+          <div className="rtr-reveal-row">
+            <div className="rtr-fastest">
+              <p className="rtr-kicker">Fastest right</p>
+              {r.fastest.length === 0 && <p style={{ fontWeight: 700 }}>Nobody got this one!</p>}
+              {r.fastest.map((f, i) => (
+                <div key={f.id} className="rtr-fast" style={{ ['--i' as string]: i }}>
+                  <span className="rtr-rank">{i + 1}</span>
+                  {f.name}
+                  <span className="rtr-mono" style={{ marginLeft: 'auto', color: 'var(--gold)' }}>
+                    {f.seconds.toFixed(1)}s
+                  </span>
+                </div>
+              ))}
+            </div>
+            {r.speaker_hit && (
+              <div className="rtr-hit">
+                <Eye size={34} />
+                <div>
+                  <p className="rtr-kicker">{first} called it!</p>
+                  <p style={{ fontWeight: 800, fontSize: 'clamp(22px, 2.4vw, 36px)' }}>
+                    {r.speaker_hit.name} <Check size={30} strokeWidth={3} style={{ verticalAlign: 'middle', color: 'var(--gold)' }} />
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+        </main>
+      );
+    }
+
+    case 'break': {
+      const calls = view.calls_true ?? [];
+      const hitCount = calls.reduce((s, c) => s + c.times, 0);
+      return (
+        <main className="rtr-stage" style={{ justifyContent: 'flex-start', paddingTop: '2vh' }}>
+          <p className="rtr-kicker">End of round 1</p>
+          <Board rows={view.leaderboard ?? []} />
+          <p className="rtr-sub" style={{ maxWidth: 'none', fontSize: 'clamp(16px, 1.5vw, 24px)' }}>
+            {hitCount > 0 ? `${first} has called it ${hitCount} ${hitCount === 1 ? 'time' : 'times'} so far.` : `${first} is still reading the room…`}
+          </p>
+          <p className="rtr-round-title">
+            Next, round 2: <span>{t2}</span>
+          </p>
         </main>
       );
     }
@@ -614,7 +730,7 @@ function Stage({ view, clock, joinUrl }: { view: RtrView; clock: ServerClock; jo
       return (
         <main className="rtr-stage">
           <p className="rtr-stage-q" style={{ fontSize: 'clamp(30px, 4vw, 60px)' }}>
-            Time&apos;s up!
+            That&apos;s all the questions!
           </p>
           <Board rows={view.leaderboard ?? []} />
         </main>
@@ -627,12 +743,7 @@ function Stage({ view, clock, joinUrl }: { view: RtrView; clock: ServerClock; jo
         if (!people.length) return null;
         return (
           <div className={`rtr-step rtr-step--${place}`}>
-            <div className="rtr-calls-row">
-              {people.map((p) => (
-                <Face key={p.player_id} name={p.name} src={p.avatar_url} size={place === 1 ? 110 : 84} />
-              ))}
-            </div>
-            <b>{people.map((p) => p.name.split(' ')[0]).join(' & ')}</b>
+            <b style={{ fontSize: place === 1 ? 'clamp(24px, 2.6vw, 40px)' : undefined }}>{people.map((p) => p.name).join(' & ')}</b>
             <small>{people[0]!.score.toLocaleString()}</small>
             <div className="rtr-step-block">{place}</div>
           </div>
@@ -682,13 +793,11 @@ function Stage({ view, clock, joinUrl }: { view: RtrView; clock: ServerClock; jo
               </h1>
               {calls.length > 0 ? (
                 <div className="rtr-calls" style={{ alignItems: 'flex-start' }}>
-                  <p style={{ fontSize: 'clamp(16px, 1.5vw, 22px)', color: 'rgba(255,255,255,0.85)', fontWeight: 700 }}>
-                    {first} called it on
-                  </p>
+                  <p style={{ fontSize: 'clamp(16px, 1.5vw, 22px)', color: 'rgba(255,255,255,0.85)', fontWeight: 700 }}>{first} called it on</p>
                   <div className="rtr-calls-row" style={{ justifyContent: 'flex-start' }}>
                     {calls.map((p, i) => (
                       <span key={p.id} className="rtr-call" style={{ ['--i' as string]: i, fontSize: 'clamp(18px, 1.8vw, 28px)' }}>
-                        <Face name={p.name} src={p.avatar_url} size={44} /> {p.name.split(' ')[0]} <Check size={24} strokeWidth={3} />
+                        {p.name} {p.times > 1 && <small style={{ fontSize: '0.7em', opacity: 0.85 }}>×{p.times}</small>} <Check size={24} strokeWidth={3} />
                       </span>
                     ))}
                   </div>
@@ -699,16 +808,10 @@ function Stage({ view, clock, joinUrl }: { view: RtrView; clock: ServerClock; jo
                 </p>
               )}
               <div className="rtr-titles">
-                {(
-                  [
-                    ['Mind Reader', '80% and up', pct >= 80],
-                    ['Sharp Eye', '50% to 79%', pct >= 50 && pct < 80],
-                    ['Still Learning Us', 'under 50%', pct < 50],
-                  ] as const
-                ).map(([t, sub, on]) => (
-                  <div key={t} className={`rtr-title${on ? ' is-on' : ''}`}>
-                    <b>{t}</b>
-                    <small>{sub}</small>
+                {TITLE_BANDS.map((b) => (
+                  <div key={b.title} className={`rtr-title${b.title === s.title ? ' is-on' : ''}`}>
+                    <b>{b.title}</b>
+                    <small>{b.label}</small>
                   </div>
                 ))}
               </div>

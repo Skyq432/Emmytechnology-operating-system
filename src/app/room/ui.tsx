@@ -36,26 +36,6 @@ export function Brand({ sub = 'Read the Room' }: { sub?: string }) {
   );
 }
 
-export function Face({ name, src, size = 44 }: { name: string; src?: string | null; size?: number }) {
-  const [broken, setBroken] = useState(false);
-  const initials = name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0]!.toUpperCase())
-    .join('');
-  return (
-    <span className="rtr-face" style={{ ['--s' as string]: `${size}px` }} aria-hidden>
-      {src && !broken ? (
-        // eslint-disable-next-line @next/next/no-img-element -- staff photos come from any host
-        <img src={src} alt="" onError={() => setBroken(true)} />
-      ) : (
-        initials || '?'
-      )}
-    </span>
-  );
-}
-
 /** Answer shapes: triangle, diamond, circle, square (approved plan page 2). */
 export function Shape({ i }: { i: number }) {
   const shapes = [
@@ -148,7 +128,7 @@ export async function api<T>(path: string, action: string, params: Record<string
 }
 
 /**
- * Polls the game about once a second (faster while a clock is running), and lets an action
+ * Polls the game about once a second (faster while a question is on), and lets an action
  * drop a fresh view in at once. Polling keeps the game working on any Wi-Fi without sockets.
  */
 export function usePolledView(fetchView: (() => Promise<RtrView>) | null) {
@@ -170,7 +150,7 @@ export function usePolledView(fetchView: (() => Promise<RtrView>) | null) {
       } catch (e) {
         if (!stop) setError(e instanceof Error ? e.message : 'Connection problem.');
       }
-      if (!stop) timer = setTimeout(run, document.hidden ? 4000 : phaseRef.current === 'question' || phaseRef.current === 'picking' ? 800 : 1200);
+      if (!stop) timer = setTimeout(run, document.hidden ? 4000 : phaseRef.current === 'question' || phaseRef.current === 'reveal' ? 700 : 1200);
     };
     run();
     return () => {

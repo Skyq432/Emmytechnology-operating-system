@@ -1,39 +1,66 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { callsThatCameTrue, cleanQuestion, kahootPoints, makePin, percentOf, picksAllowed, rankRows, speakerTitle } from './logic.ts';
+import { cleanQuestion, fastestRight, hitPlaces, kahootPoints, makePin, nextStep, percentOf, pickPlace, rankRows, speakerTitle } from './logic.ts';
 
-test('Kahoot points: right answers score 500-1000, faster scores more, wrong scores 0', () => {
+test('Kahoot points over 10 seconds: right scores 500-1000, faster scores more, wrong scores 0', () => {
   assert.equal(kahootPoints(true, 0), 1000);
-  assert.equal(kahootPoints(true, 10_000), 750);
-  assert.equal(kahootPoints(true, 20_000), 500);
+  assert.equal(kahootPoints(true, 5_000), 750);
+  assert.equal(kahootPoints(true, 10_000), 500);
   assert.equal(kahootPoints(true, 99_000), 500);
   assert.equal(kahootPoints(false, 0), 0);
 });
 
-test('the speaker picks 3, but never everyone in the room', () => {
-  assert.equal(picksAllowed(3, 8), 3);
-  assert.equal(picksAllowed(3, 3), 2);
-  assert.equal(picksAllowed(3, 2), 1);
-  assert.equal(picksAllowed(3, 1), 1);
-  assert.equal(picksAllowed(3, 0), 0);
+test('a call counts in the top 3 of a full room, never more than a third of the room', () => {
+  assert.equal(hitPlaces(20), 3);
+  assert.equal(hitPlaces(9), 3);
+  assert.equal(hitPlaces(8), 2);
+  assert.equal(hitPlaces(6), 2);
+  assert.equal(hitPlaces(5), 1);
+  assert.equal(hitPlaces(2), 1);
 });
 
-test('speaker titles match the approved plan and are all compliments', () => {
-  assert.equal(speakerTitle(82).title, 'Mind Reader');
-  assert.equal(speakerTitle(80).title, 'Mind Reader');
-  assert.equal(speakerTitle(79).title, 'Sharp Eye');
-  assert.equal(speakerTitle(50).title, 'Sharp Eye');
-  assert.equal(speakerTitle(49).title, 'Still Learning Us');
+test("the speaker's pick: place among the right answers, wrong or no answer is a miss", () => {
+  const answers = [
+    { player_id: 'ada', correct: true, ms: 3200 },
+    { player_id: 'bayo', correct: false, ms: 900 },
+    { player_id: 'chidi', correct: true, ms: 1500 },
+    { player_id: 'dami', correct: true, ms: 6000 },
+  ];
+  assert.deepEqual(fastestRight(answers).map((a) => a.player_id), ['chidi', 'ada', 'dami']);
+  assert.equal(pickPlace('ada', answers), 2);
+  assert.equal(pickPlace('bayo', answers), null);
+  assert.equal(pickPlace('eze', answers), null);
+  assert.equal(pickPlace(null, answers), null);
+});
+
+test('speaker titles are all compliments', () => {
+  assert.equal(speakerTitle(100).title, 'Mind Reader');
+  assert.equal(speakerTitle(60).title, 'Mind Reader');
+  assert.equal(speakerTitle(59).title, 'Sharp Eye');
+  assert.equal(speakerTitle(30).title, 'Sharp Eye');
+  assert.equal(speakerTitle(29).title, 'Still Learning Us');
+  assert.equal(speakerTitle(0).title, 'Still Learning Us');
   assert.equal(percentOf(0, 0), 0);
-  assert.equal(percentOf(25, 30), 83);
+  assert.equal(percentOf(7, 20), 35);
+});
+
+test('two rounds: a break between them, the board after the last question', () => {
+  const rounds = [1, 1, 1, 2, 2];
+  assert.deepEqual(nextStep(rounds, 0), { kind: 'question', index: 1 });
+  assert.deepEqual(nextStep(rounds, 2), { kind: 'break', index: 3 });
+  assert.deepEqual(nextStep(rounds, 3), { kind: 'question', index: 4 });
+  assert.deepEqual(nextStep(rounds, 4), { kind: 'board' });
+  // Only one round filled in: no break at all.
+  assert.deepEqual(nextStep([2, 2], 0), { kind: 'question', index: 1 });
+  assert.deepEqual(nextStep([2, 2], 1), { kind: 'board' });
 });
 
 test('leaderboard: equal scores share a place', () => {
   const rows = rankRows([
-    { player_id: 'a', name: 'Bayo', avatar_url: null, score: 900, correct: 1, answered: 2 },
-    { player_id: 'b', name: 'Ada', avatar_url: null, score: 900, correct: 1, answered: 1 },
-    { player_id: 'c', name: 'Chidi', avatar_url: null, score: 1500, correct: 2, answered: 2 },
-    { player_id: 'd', name: 'Dami', avatar_url: null, score: 0, correct: 0, answered: 3 },
+    { player_id: 'a', name: 'Bayo', score: 900, correct: 1, answered: 2 },
+    { player_id: 'b', name: 'Ada', score: 900, correct: 1, answered: 1 },
+    { player_id: 'c', name: 'Chidi', score: 1500, correct: 2, answered: 2 },
+    { player_id: 'd', name: 'Dami', score: 0, correct: 0, answered: 3 },
   ]);
   assert.deepEqual(rows.map((r) => [r.name, r.rank]), [
     ['Chidi', 1],
@@ -41,17 +68,15 @@ test('leaderboard: equal scores share a place', () => {
     ['Bayo', 2],
     ['Dami', 4],
   ]);
-  // Speaker picked Ada, Dami and Chidi for the top 3: Ada (tied 2nd) and Chidi came true.
-  assert.deepEqual(callsThatCameTrue(['b', 'd', 'c'], rows, 3), ['b', 'c']);
 });
 
-test('question form: blanks dropped, right answer kept, mistakes explained', () => {
-  const ok = cleanQuestion({ prompt: ' What comes first? ', options: ['Listen', '', 'Discount', ''], correct: 2 }, 1);
-  assert.deepEqual(ok, { ok: true, value: { prompt: 'What comes first?', options: ['Listen', 'Discount'], correct: 1 } });
-  assert.equal(cleanQuestion({ prompt: 'Q', options: ['A', 'B'], correct: -1 }, 3).ok, false);
-  assert.equal(cleanQuestion({ prompt: '', options: ['A', 'B'], correct: 0 }, 1).ok, false);
-  assert.equal(cleanQuestion({ prompt: 'Q', options: ['A', 'a'], correct: 0 }, 1).ok, false);
-  assert.equal(cleanQuestion({ prompt: 'Q', options: ['A', '', '', ''], correct: 0 }, 1).ok, false);
+test('question form: blanks dropped, right answer and round kept, mistakes explained', () => {
+  const ok = cleanQuestion({ prompt: ' What comes first? ', options: ['Listen', '', 'Discount', ''], correct: 2, round: 2 }, 'Round 2, question 1');
+  assert.deepEqual(ok, { ok: true, value: { prompt: 'What comes first?', options: ['Listen', 'Discount'], correct: 1, round: 2 } });
+  assert.equal(cleanQuestion({ prompt: 'Q', options: ['A', 'B'], correct: -1, round: 1 }, 'Q3').ok, false);
+  assert.equal(cleanQuestion({ prompt: '', options: ['A', 'B'], correct: 0, round: 1 }, 'Q1').ok, false);
+  assert.equal(cleanQuestion({ prompt: 'Q', options: ['A', 'a'], correct: 0, round: 1 }, 'Q1').ok, false);
+  assert.equal(cleanQuestion({ prompt: 'Q', options: ['A', '', '', ''], correct: 0, round: 1 }, 'Q1').ok, false);
 });
 
 test('game codes have 6 numbers', () => {

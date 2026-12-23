@@ -1,32 +1,57 @@
 // Read the Room: pure game rules, shared by the server and the screens. No imports, so the
 // tests run with plain `node --test`.
+//
+// Format (23 Dec 2026): two rounds of questions, 10 seconds each. Round 1 is about the
+// speaker's talk, round 2 about EmmyTech. While the staff answer, the speaker taps the one
+// person they think will get it right fastest. Names only, no photos.
 
-export type RtrPhase = 'lobby' | 'picking' | 'race' | 'board' | 'podium' | 'finale';
+export type RtrPhase = 'lobby' | 'question' | 'reveal' | 'break' | 'board' | 'podium' | 'finale';
 
-/** 3-2-1 on every screen between the speaker locking in and the race starting. */
+/** The question shows on its own for this long before the answers open (time to read it). */
 export const LEAD_IN_MS = 3000;
 
-/** How long a phone flashes green/red after an answer before the next question shows. */
-export const FLASH_MS = 1200;
+/** How long the answer, the fastest names and the speaker's call stay up after a question. */
+export const REVEAL_MS = 5000;
 
-/** Points slide from 1,000 (instant) to 500 at this many seconds, as in EmmyTechooooo! */
-export const POINTS_WINDOW_S = 20;
+export const QUESTION_SECONDS = 10;
+
+export const DEFAULT_ROUND_TITLES: [string, string] = ['Were you listening?', 'Do you know EmmyTech?'];
 
 /**
  * Kahoot points: a right answer scores 500 to 1000, faster scores more; a wrong answer scores
- * 0. The time is measured from when that question appeared on the phone.
+ * 0. The time is measured from when the answers opened.
  */
-export function kahootPoints(correct: boolean, ms: number, windowSeconds = POINTS_WINDOW_S): number {
+export function kahootPoints(correct: boolean, ms: number, windowSeconds = QUESTION_SECONDS): number {
   if (!correct) return 0;
   const limit = windowSeconds * 1000;
   const used = Math.min(Math.max(ms, 0), limit);
   return Math.round(1000 * (1 - used / limit / 2));
 }
 
-/** How many names the speaker picks (and so the top N they guess): never everyone in the room. */
-export function picksAllowed(setting: number, players: number): number {
-  if (players <= 1) return players;
-  return Math.max(1, Math.min(setting, players - 1));
+/**
+ * A speaker's call comes true when the person they picked is right and among this many of
+ * the fastest: top 3 in a full room, never more than a third of the room.
+ */
+export function hitPlaces(players: number): number {
+  return Math.max(1, Math.min(3, Math.floor(players / 3)));
+}
+
+export interface TimedAnswer {
+  player_id: string;
+  correct: boolean;
+  ms: number;
+}
+
+/** Right answers for one question, fastest first. */
+export function fastestRight<T extends TimedAnswer>(answers: T[]): T[] {
+  return answers.filter((a) => a.correct).sort((a, b) => a.ms - b.ms);
+}
+
+/** Where the speaker's pick finished among the right answers (1 = fastest), or null if they missed it. */
+export function pickPlace(pick: string | null | undefined, answers: TimedAnswer[]): number | null {
+  if (!pick) return null;
+  const i = fastestRight(answers).findIndex((a) => a.player_id === pick);
+  return i === -1 ? null : i + 1;
 }
 
 export interface SpeakerTitle {
@@ -34,11 +59,19 @@ export interface SpeakerTitle {
   line: string;
 }
 
-/** Every title is a compliment (approved plan, page 3). */
+/**
+ * Every title is a compliment. Guessing the fastest of a whole room is hard, so the bands sit
+ * lower than in the first plan (80/50): a pure guess lands around 15%.
+ */
+export const TITLE_BANDS = [
+  { title: 'Mind Reader', from: 60, label: '60% and up', line: 'Knew this team before the talk was over.' },
+  { title: 'Sharp Eye', from: 30, label: '30% to 59%', line: 'Spotted who was paying attention.' },
+  { title: 'Still Learning Us', from: 0, label: 'under 30%', line: 'The team kept you guessing. Come back soon!' },
+] as const;
+
 export function speakerTitle(percent: number): SpeakerTitle {
-  if (percent >= 80) return { title: 'Mind Reader', line: 'Knew this team before the talk was over.' };
-  if (percent >= 50) return { title: 'Sharp Eye', line: 'Spotted who was paying attention.' };
-  return { title: 'Still Learning Us', line: 'The team kept you guessing. Come back soon!' };
+  const band = TITLE_BANDS.find((b) => percent >= b.from) ?? TITLE_BANDS[TITLE_BANDS.length - 1];
+  return { title: band.title, line: band.line };
 }
 
 export function percentOf(right: number, total: number): number {
@@ -48,7 +81,6 @@ export function percentOf(right: number, total: number): number {
 export interface ScoreRow {
   player_id: string;
   name: string;
-  avatar_url: string | null;
   score: number;
   correct: number;
   answered: number;
@@ -72,6 +104,19 @@ export function rankRows(rows: ScoreRow[]): RankedRow[] {
   });
 }
 
+export type NextStep = { kind: 'question'; index: number } | { kind: 'break'; index: number } | { kind: 'board' };
+
+/**
+ * What comes after question `index`: the next question, a break before round 2 (the host
+ * starts it), or the final board. `rounds` lists each question's round in play order.
+ */
+export function nextStep(rounds: number[], index: number): NextStep {
+  const next = index + 1;
+  if (next >= rounds.length) return { kind: 'board' };
+  if (rounds[next] !== rounds[index]) return { kind: 'break', index: next };
+  return { kind: 'question', index: next };
+}
+
 export function makePin(random: () => number = Math.random): string {
   return String(Math.floor(100000 + random() * 900000));
 }
@@ -80,29 +125,23 @@ export interface QuestionDraft {
   prompt: string;
   options: string[];
   correct: number;
+  round: 1 | 2;
 }
 
 /** Checks a question from the form; returns the cleaned question or a plain error. */
-export function cleanQuestion(q: QuestionDraft, n: number): { ok: true; value: QuestionDraft } | { ok: false; error: string } {
+export function cleanQuestion(q: QuestionDraft, label: string): { ok: true; value: QuestionDraft } | { ok: false; error: string } {
   const prompt = String(q?.prompt ?? '').trim();
   const raw = Array.isArray(q?.options) ? q.options.map((o) => String(o ?? '').trim()) : [];
-  if (!prompt) return { ok: false, error: `Question ${n} has no question text.` };
-  if (prompt.length > 200) return { ok: false, error: `Question ${n} is too long (200 letters at most).` };
+  const round: 1 | 2 = q?.round === 2 ? 2 : 1;
+  if (!prompt) return { ok: false, error: `${label} has no question text.` };
+  if (prompt.length > 200) return { ok: false, error: `${label} is too long (200 letters at most).` };
   const correctText = raw[q?.correct];
-  if (!correctText) return { ok: false, error: `Question ${n}: tick the right answer.` };
+  if (!correctText) return { ok: false, error: `${label}: tick the right answer.` };
   const options = raw.filter(Boolean);
-  if (options.length < 2) return { ok: false, error: `Question ${n} needs at least 2 answers.` };
-  if (options.some((o) => o.length > 60)) return { ok: false, error: `Question ${n}: each answer must be 60 letters or fewer.` };
+  if (options.length < 2) return { ok: false, error: `${label} needs at least 2 answers.` };
+  if (options.some((o) => o.length > 60)) return { ok: false, error: `${label}: each answer must be 60 letters or fewer.` };
   if (new Set(options.map((o) => o.toLowerCase())).size !== options.length) {
-    return { ok: false, error: `Question ${n} has the same answer twice.` };
+    return { ok: false, error: `${label} has the same answer twice.` };
   }
-  return { ok: true, value: { prompt, options, correct: options.indexOf(correctText) } };
-}
-
-/** A speaker's call comes true when the staff member finishes inside the top N (ties count). */
-export function callsThatCameTrue(picks: string[], ranked: RankedRow[], topN: number): string[] {
-  return picks.filter((id) => {
-    const row = ranked.find((r) => r.player_id === id);
-    return Boolean(row && row.rank <= topN);
-  });
+  return { ok: true, value: { prompt, options, correct: options.indexOf(correctText), round } };
 }
