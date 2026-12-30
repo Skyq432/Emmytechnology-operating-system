@@ -39,7 +39,7 @@ export default async function FinanceAmbassadorsPage({ searchParams }: { searchP
       </StatGrid>
 
       {data.unplaced.count > 0 ? <Note tone="amber">{data.unplaced.count} {data.unplaced.count === 1 ? 'payment' : 'payments'} ({naira(data.unplaced.amount)}) made before this page existed {data.unplaced.count === 1 ? 'has' : 'have'} no account yet. Choose the account in the list below so your balances are right.</Note> : null}
-      {wrong.length > 0 ? <Note tone="amber">{wrong.length} {wrong.length === 1 ? 'balance does' : 'balances do'} not match what was earned minus what was paid. They are marked <strong>Check</strong> below. Look at those before paying.</Note> : null}
+      {wrong.length > 0 ? <Note tone="amber">{wrong.length} {wrong.length === 1 ? 'balance does' : 'balances do'} not match what was earned minus what was paid. {wrong.length === 1 ? 'It is' : 'They are'} marked <strong>Check</strong> below. Look at {wrong.length === 1 ? 'it' : 'those'} before paying.</Note> : null}
 
       {data.can_manage && owed.length > 0 ? (
         <Forms>

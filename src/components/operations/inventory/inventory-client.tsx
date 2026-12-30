@@ -178,9 +178,9 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 function MiniStat({ label, value, help, active = false, onPick }: { label: string; value: number; help: string; active?: boolean; onPick?: () => void }) {
   return (
     <div className={`rounded-xl border bg-white px-4 py-3 shadow-sm ${active ? 'border-emmy-primary ring-2 ring-emmy-primary/20' : 'border-slate-200'}`}>
-      <div className="flex items-center gap-1.5"><span className="text-xs font-bold text-slate-500">{label}</span><HelpTip text={help} label={`About ${label}`} /></div>
+      <div className="flex items-center gap-1.5"><span className="text-xs font-bold text-slate-500">{label}</span><span className="hidden sm:inline-flex"><HelpTip text={help} label={`About ${label}`} /></span></div>
       {onPick
-        ? <button type="button" onClick={onPick} aria-pressed={active} className="mt-1 text-2xl font-black text-slate-950 underline decoration-slate-300 decoration-2 underline-offset-4 hover:text-emmy-primary">{value}</button>
+        ? <button type="button" onClick={onPick} aria-pressed={active} className="mt-1 block"><span className="text-2xl font-black text-slate-950 underline decoration-slate-300 decoration-2 underline-offset-4 hover:text-emmy-primary">{value}</span></button>
         : <div className="mt-1 text-2xl font-black text-slate-950">{value}</div>}
     </div>
   );
