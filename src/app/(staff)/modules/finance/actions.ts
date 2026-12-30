@@ -128,6 +128,8 @@ export async function addCategoryAction(fd: FormData) {
 }
 
 // ── Payables ────────────────────────────────────────────────────────
+// Sent as a real list. JSON.stringify here made the database receive one piece of text
+// instead of a list, so every bill was refused with "Add at least one item".
 function billLines(fd: FormData) {
   const lines: Array<{ product_id: string | null; name: string | null; quantity: number | null; unit_cost: number | null }> = [];
   for (let i = 1; i <= BILL_LINE_ROWS; i += 1) {
@@ -140,7 +142,7 @@ function billLines(fd: FormData) {
 export async function addSupplierBillAction(fd: FormData) {
   await run(fd, 'Supplier bill saved. Its item costs are now on the cost list.', () => financeRpc('finance_add_supplier_bill', {
     p_supplier_id: uuid(fd, 'supplier'), p_new_supplier_name: text(fd, 'new_supplier'), p_ref: text(fd, 'ref'),
-    p_bill_date: day(fd, 'bill_date'), p_due_date: day(fd, 'due_date'), p_lines: JSON.stringify(billLines(fd)), p_note: text(fd, 'note'),
+    p_bill_date: day(fd, 'bill_date'), p_due_date: day(fd, 'due_date'), p_lines: billLines(fd), p_note: text(fd, 'note'),
   }));
 }
 

@@ -157,12 +157,15 @@ export default function AdminSettingsPage() {
   async function sendPasswordReset() {
     if (!email) return;
 
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/auth/login`,
-    });
+    const response = await fetch('/api/auth/forgot-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    }).catch(() => null);
 
-    if (error) {
-      showToast(error.message, 'error');
+    if (!response?.ok) {
+      const result = (await response?.json().catch(() => null)) as { error?: string } | null;
+      showToast(result?.error || 'The email could not be sent. Try again.', 'error');
       return;
     }
 

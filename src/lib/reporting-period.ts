@@ -166,7 +166,8 @@ export function getReportingRange(
     return toRange(
       'all_time',
       '2000-01-01',
-      '9999-12-31',
+      // Not 9999-12-31: the day after it is year 10000, which the database refuses.
+      '2999-12-31',
       'All time'
     );
   }

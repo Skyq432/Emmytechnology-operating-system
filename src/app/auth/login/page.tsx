@@ -63,6 +63,7 @@ export default function OsLoginPage() {
             <span className="mb-1.5 block text-sm font-semibold text-slate-700">Password</span>
             <div className="relative"><LockKeyhole className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><Input type="password" value={password} onChange={(event) => setPassword(event.target.value)} className="pl-10" required autoComplete="current-password" /></div>
           </label>
+          <div className="text-right"><Link href="/auth/forgot-password" className="text-sm font-semibold text-emmy-primary hover:underline">Forgot password?</Link></div>
           {error && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
           <Button type="submit" className="w-full" disabled={loading}>{loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Sign in to EmmyTech OS</Button>
         </form>
