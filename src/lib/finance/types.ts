@@ -248,14 +248,69 @@ export interface PayRunTotals {
   net: number;
 }
 
+export interface BankDetails {
+  bank_name: string | null;
+  account_number: string | null;
+  account_name: string | null;
+}
+
+export interface PayChange {
+  user_id: string;
+  from: string;
+  salary: number;
+  allowance: number;
+  commission_percent: number;
+  kind: 'start' | 'increment' | 'change';
+  note: string | null;
+  at: string;
+  by: string | null;
+}
+
+/** Ambassador money, seen from Finance. */
+export interface FinanceAmbassadors {
+  can_manage: boolean;
+  owed: number;
+  owed_count: number;
+  earned_in_period: number;
+  bonuses_in_period: number;
+  paid_in_period: number;
+  paid_all_time: number;
+  /** Payments made since Finance started that no account has been chosen for. */
+  unplaced: AmountCount;
+  people: Array<{
+    id: string; name: string; tag: string; status: string; commissions: number; bonuses: number; paid: number;
+    /** What the ambassador sees as their balance. */
+    balance: number;
+    /** Commissions plus bonuses minus payments. Differs from balance when an old record is wrong. */
+    worked_out: number;
+  } & BankDetails>;
+  activity: Array<{
+    kind: 'commission' | 'bonus' | 'payment'; id: string; at: string; amount: number; note: string | null; account_name: string | null;
+    unplaced: boolean; ambassador_id: string; name: string;
+  }>;
+  activity_count: number;
+}
+
+/** Stock Operations took from a supplier that still needs its real price. */
+export interface StockReceiptsWaiting {
+  can_finish: boolean;
+  rows: Array<{ id: string; item: string; sku: string; supplier: string; store: string; quantity: number; payment: 'owing' | 'paid'; received_on: string; note: string | null; by: string | null }>;
+}
+
 export interface Payroll {
   is_owner: boolean;
   runs: Array<{ id: string; month: string; status: 'draft' | 'approved' | 'paid'; paid_date: string | null; account_name: string | null; totals: PayRunTotals }>;
   run?: null | {
     id: string; month: string; status: 'draft' | 'approved' | 'paid'; paid_date: string | null; account_name: string | null; totals: PayRunTotals;
-    lines: Array<{ user_id: string; name: string; role: string; salary: number; allowance: number; sales: number; commission: number; deduction: number; gross: number; net: number }>;
+    lines: Array<{ user_id: string; name: string; role: string; salary: number; allowance: number; sales: number; commission: number; deduction: number; gross: number; net: number } & BankDetails>;
   };
-  profiles?: Array<{ user_id: string; name: string; role: string; salary: number; allowance: number; commission_percent: number; advance_left: number }>;
+  /** Everyone who can be paid, with or without pay set yet. */
+  profiles?: Array<{
+    user_id: string; name: string; role: string; has_pay: boolean; salary: number; allowance: number; commission_percent: number; advance_left: number;
+    /** A change already saved that starts in a later month. */
+    next: { from: string; salary: number; allowance: number } | null;
+  } & BankDetails>;
+  history?: PayChange[];
   advances?: Array<{ id: string; name: string; amount: number; per_month: number; date: string; account_name: string }>;
 }
 
@@ -277,7 +332,7 @@ export interface ProfitAndLoss {
 }
 
 export interface FinancePosition {
-  money_out: { expenses: number; suppliers: number; salaries: number };
+  money_out: { expenses: number; suppliers: number; salaries: number; ambassadors: number };
   money_out_total: number;
   accounts_total: number;
   account_count: number;

@@ -10,7 +10,7 @@ export const FINANCE_PETTY_ROLES = ['front_desk', 'technician', 'operations_lead
 export const FINANCE_COST_ROLES = ['super_admin', 'growth_lead', 'sales_analyst'] as const;
 
 export const FINANCE_NAV_KEYS = [
-  'overview', 'moneyIn', 'accounts', 'expenses', 'receivables', 'payables', 'payroll', 'budgets', 'reports', 'costs', 'pettyCash',
+  'overview', 'moneyIn', 'accounts', 'expenses', 'receivables', 'payables', 'payroll', 'ambassadors', 'budgets', 'reports', 'costs', 'pettyCash',
 ] as const;
 export type FinanceNavKey = (typeof FINANCE_NAV_KEYS)[number];
 
@@ -22,6 +22,7 @@ export const FINANCE_NAV: Record<FinanceNavKey, { label: string; href: string; d
   receivables: { label: 'Receivables', href: '/modules/finance/receivables', description: 'Who owes EmmyTech, and how late.' },
   payables: { label: 'Payables', href: '/modules/finance/payables', description: 'Supplier bills and other money EmmyTech owes.' },
   payroll: { label: 'Payroll', href: '/modules/finance/payroll', description: 'Salaries, advances and monthly salary runs.' },
+  ambassadors: { label: 'Ambassadors', href: '/modules/finance/ambassadors', description: 'What ambassadors have earned, what EmmyTech owes them, and paying them.' },
   budgets: { label: 'Budgets', href: '/modules/finance/budgets', description: 'Monthly spending limits against actual spend.' },
   reports: { label: 'Reports', href: '/modules/finance/reports', description: 'Profit and loss by branch.' },
   costs: { label: 'Product costs', href: '/modules/finance/costs', description: 'What EmmyTech really paid for each product. Private.' },

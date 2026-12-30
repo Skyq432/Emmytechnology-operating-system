@@ -1,48 +1,63 @@
 'use client';
 
 import Link from 'next/link';
-import { useActionState, useMemo, useState } from 'react';
+import { useActionState, useState } from 'react';
 import { Boxes, Plus, Search } from 'lucide-react';
 import { HelpTip } from '@/components/ui/help-tip';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
-import { ActionResult } from '@/components/ui/alert';
+import { ActionResult, Alert } from '@/components/ui/alert';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table';
-import { OPERATIONS_HELP } from '@/lib/operations/help';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { stockLevel, sumStock } from '@/lib/operations/stock';
+import { LevelBadge } from './parts';
 import { createInventoryItemEnhancedAction, type InventoryActionState } from '@/app/(staff)/modules/operations/inventory-actions';
 import type { OperationsInventoryItem, OperationsLocation, OperationsSupplier } from '@/lib/operations/types';
 import type { OrderItemType } from '@/lib/operations/sales-model';
 
 const initialState: InventoryActionState = { success: false, message: '' };
 
-export function InventoryClient({ items, locations, suppliers }: { items: OperationsInventoryItem[]; locations: OperationsLocation[]; suppliers: OperationsSupplier[] }) {
+type LevelFilter = 'all' | 'low' | 'out' | 'in';
+const TYPES: OrderItemType[] = ['laptop', 'phone', 'accessory', 'solar', 'other'];
+
+export function InventoryClient({ items, locations, suppliers, canManage, asOf, notFromStock }: {
+  items: OperationsInventoryItem[]; locations: OperationsLocation[]; suppliers: OperationsSupplier[]; canManage: boolean;
+  /** Set when the chosen dates end in the past, so nobody reads old stock as today's. */
+  asOf: string | null;
+  /** How many sold items in the chosen dates never came off stock. */
+  notFromStock: number;
+}) {
   const [state, formAction, pending] = useActionState(createInventoryItemEnhancedAction, initialState);
   const [showCreate, setShowCreate] = useState(false);
   const [search, setSearch] = useState('');
   const [location, setLocation] = useState('all');
+  const [type, setType] = useState<'all' | OrderItemType>('all');
+  const [level, setLevel] = useState<LevelFilter>('all');
+  const [archived, setArchived] = useState(false);
   const [itemType, setItemType] = useState<OrderItemType>('other');
   const [serialTracking, setSerialTracking] = useState(false);
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return items.filter((item) => {
-      const matchesSearch = !q || [item.sku, item.name, item.brand, item.model, item.category, item.description].filter(Boolean).join(' ').toLowerCase().includes(q);
-      if (!matchesSearch) return false;
-      if (location === 'all') return true;
-      return item.location_balances?.some((row) => row.location_id === location && (row.on_hand > 0 || row.reserved > 0));
-    });
-  }, [items, search, location]);
+  // Every count below is for the chosen store (or all stores together).
+  const rows = items.map((item) => {
+    const places = (item.location_balances || []).filter((row) => location === 'all' || row.location_id === location);
+    const count = sumStock(places);
+    return { item, places, count, level: stockLevel(count.available, item.reorder_level) };
+  });
+  const inUse = rows.filter((row) => row.item.is_active);
+  const archivedCount = rows.length - inUse.length;
 
-  const selectedLocation = locations.find((item) => item.id === location);
-  const totals = items.reduce((acc, item) => {
-    const rows = location === 'all' ? item.location_balances || [] : (item.location_balances || []).filter((row) => row.location_id === location);
-    acc.onHand += rows.reduce((sum, row) => sum + row.on_hand, 0);
-    acc.reserved += rows.reduce((sum, row) => sum + row.reserved, 0);
-    acc.available += rows.reduce((sum, row) => sum + row.available, 0);
-    return acc;
-  }, { onHand: 0, reserved: 0, available: 0 });
-  const lowStock = items.filter((item) => Number(item.available || 0) <= item.reorder_level).length;
+  const q = search.trim().toLowerCase();
+  const filtered = rows.filter(({ item, level: itemLevel }) => item.is_active !== archived
+      && (type === 'all' || (item.item_type || 'other') === type)
+      && (level === 'all' || itemLevel === level)
+      && (!q || [item.sku, item.name, item.brand, item.model, item.category, item.description].filter(Boolean).join(' ').toLowerCase().includes(q)));
+
+  const totals = sumStock(inUse.map((row) => row.count));
+  const low = inUse.filter((row) => row.level === 'low').length;
+  const out = inUse.filter((row) => row.level === 'out').length;
+  const pickLevel = (next: LevelFilter) => { setArchived(false); setLevel((current) => (current === next ? 'all' : next)); };
+  const filtering = Boolean(search.trim()) || type !== 'all' || level !== 'all';
 
   return (
     <div className="mx-auto max-w-[1500px]">
@@ -52,17 +67,26 @@ export function InventoryClient({ items, locations, suppliers }: { items: Operat
           <h1 className="mt-1.5 text-3xl font-black tracking-[-0.035em]">Inventory</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Quantity items can be received in bulk. Serialized items keep one Serial/IMEI record per device.</p>
         </div>
-        <Button onClick={() => setShowCreate((value) => !value)} className="self-start"><Plus className="h-4 w-4" /> {showCreate ? 'Close form' : 'Add item'}</Button>
+        {canManage ? <Button onClick={() => setShowCreate((value) => !value)} className="self-start"><Plus className="h-4 w-4" /> {showCreate ? 'Close form' : 'Add item'}</Button> : null}
       </div>
 
-      <div className="mb-5 grid gap-3 sm:grid-cols-4">
-        <MiniStat label="On hand" value={totals.onHand} help="The physical quantity currently recorded at the selected location." />
+      {asOf ? <Alert variant="warning" className="mb-4">You are looking at old stock: this is how it stood at the end of {asOf}. Change the dates at the top to see today.</Alert> : null}
+      {canManage && notFromStock > 0 ? (
+        <Alert variant="warning" className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <span>{notFromStock >= 200 ? '200 or more' : notFromStock} sold {notFromStock === 1 ? 'item was' : 'items were'} typed by hand in these dates, so stock did not go down.</span>
+          <Link href="/modules/operations/inventory/sold-check" className="rounded-lg bg-white px-3 py-1.5 text-xs font-black text-emmy-primary shadow-sm">Match them to stock</Link>
+        </Alert>
+      ) : null}
+
+      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <MiniStat label="On hand" value={totals.on_hand} help="The physical quantity currently recorded at the selected location." />
         <MiniStat label="Reserved" value={totals.reserved} help="Items kept aside for confirmed orders." />
         <MiniStat label="Available" value={totals.available} help="What staff can still sell now after reserved quantities are removed." />
-        <MiniStat label="Low stock items" value={lowStock} help={OPERATIONS_HELP.lowStock} />
+        <MiniStat label="Low stock" value={low} help="Items at or below their reorder level, but not finished. Press to see them." active={level === 'low'} onPick={() => pickLevel('low')} />
+        <MiniStat label="Out of stock" value={out} help="Items with nothing left to sell. Press to see them." active={level === 'out'} onPick={() => pickLevel('out')} />
       </div>
 
-      {showCreate && (
+      {canManage && showCreate && (
         <form action={formAction} className="mb-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="mb-4 flex items-center gap-2"><h2 className="text-lg font-black text-slate-900">Add inventory item</h2><HelpTip text="Create the item once. Quantity stock can be added immediately; serialized devices are added individually after creation." label="About inventory creation" /></div>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -94,36 +118,43 @@ export function InventoryClient({ items, locations, suppliers }: { items: Operat
         </form>
       )}
 
-      <div className="mb-3 flex flex-col gap-3 sm:flex-row">
-        <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm"><Search className="h-4 w-4 shrink-0 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} className="w-full min-w-0 bg-transparent text-sm outline-none" placeholder="Search SKU, item, brand, model or category..." /></div>
-        <Select value={location} onChange={(e) => setLocation(e.target.value)} className="w-full font-bold text-slate-700 sm:w-auto sm:min-w-[180px] sm:shrink-0"><option value="all">All locations</option>{locations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</Select>
+      <div className="mb-3 flex flex-col gap-3 lg:flex-row">
+        <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm"><Search className="h-4 w-4 shrink-0 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} className="w-full min-w-0 bg-transparent text-sm outline-none" placeholder="Search SKU, item, brand, model or category..." aria-label="Search inventory" /></div>
+        <Select value={location} onChange={(e) => setLocation(e.target.value)} aria-label="Store" className="w-full font-bold text-slate-700 lg:w-auto lg:min-w-[170px]"><option value="all">All stores</option>{locations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</Select>
+        <Select value={type} onChange={(e) => setType(e.target.value as 'all' | OrderItemType)} aria-label="Type" className="w-full font-bold capitalize text-slate-700 lg:w-auto lg:min-w-[140px]"><option value="all">All types</option>{TYPES.map((value) => <option key={value} value={value} className="capitalize">{value}</option>)}</Select>
+        <Select value={level} onChange={(e) => setLevel(e.target.value as LevelFilter)} aria-label="Stock level" className="w-full font-bold text-slate-700 lg:w-auto lg:min-w-[150px]"><option value="all">Any stock level</option><option value="in">In stock</option><option value="low">Low stock</option><option value="out">Out of stock</option></Select>
       </div>
+      {archivedCount > 0 || archived ? <SegmentedControl className="mb-3" size="sm" value={archived ? 'archived' : 'active'} onChange={(value) => setArchived(value === 'archived')} options={[{ value: 'active', label: `In use (${inUse.length})` }, { value: 'archived', label: `Archived (${archivedCount})` }]} /> : null}
 
       {filtered.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white py-14 text-center shadow-sm">
           <Boxes className="mx-auto h-8 w-8 text-slate-300" />
-          <p className="mt-3 text-sm font-bold text-slate-700">No inventory items here</p>
+          <p className="mt-3 text-sm font-bold text-slate-700">{filtering ? 'Nothing matches these filters' : archived ? 'No archived items' : 'No inventory items yet'}</p>
+          {filtering ? <button type="button" onClick={() => { setSearch(''); setType('all'); setLevel('all'); }} className="mt-2 text-xs font-black text-emmy-primary hover:underline">Clear filters</button> : null}
         </div>
       ) : (
         <Table>
           <TableHeader>
-            <TableRow><TableHead>SKU</TableHead><TableHead>Item</TableHead><TableHead>Type</TableHead><TableHead>Location</TableHead><TableHead>On hand</TableHead><TableHead>Reserved</TableHead><TableHead>Available</TableHead><TableHead>Tracking</TableHead><TableHead>Action</TableHead></TableRow>
+            <TableRow><TableHead>SKU</TableHead><TableHead>Item</TableHead><TableHead>Type</TableHead><TableHead>{location === 'all' ? 'In each store' : 'Store'}</TableHead><TableHead className="text-right">On hand</TableHead><TableHead className="text-right">Reserved</TableHead><TableHead className="text-right">Available</TableHead><TableHead>Level</TableHead><TableHead /></TableRow>
           </TableHeader>
           <TableBody>
-            {filtered.map((item) => {
-              const rows = location === 'all' ? item.location_balances || [] : (item.location_balances || []).filter((row) => row.location_id === location);
-              const onHand = rows.reduce((sum, row) => sum + row.on_hand, 0); const reserved = rows.reduce((sum, row) => sum + row.reserved, 0); const available = rows.reduce((sum, row) => sum + row.available, 0);
+            {filtered.map(({ item, places, count }) => {
+              const stocked = places.filter((row) => row.on_hand !== 0 || row.reserved > 0);
               return (
                 <TableRow key={item.id}>
-                  <TableCell className="font-black"><Link href={`/modules/operations/inventory/${item.id}`} className="text-emmy-primary hover:underline">{item.sku}</Link></TableCell>
-                  <TableCell><div className="font-bold text-slate-800">{item.name}</div><div className="mt-1 text-xs text-slate-400">{[item.brand,item.model].filter(Boolean).join(' · ') || '—'}</div></TableCell>
+                  <TableCell className="whitespace-nowrap font-black"><Link href={`/modules/operations/inventory/${item.id}`} className="text-emmy-primary hover:underline">{item.sku}</Link></TableCell>
+                  <TableCell><div className="font-bold text-slate-800">{item.name}</div><div className="mt-1 text-xs text-slate-400">{[item.brand, item.model, item.serial_tracking ? 'Serial / IMEI' : null].filter(Boolean).join(' · ') || '—'}</div></TableCell>
                   <TableCell className="capitalize text-slate-600">{item.item_type || 'other'}</TableCell>
-                  <TableCell className="text-slate-600">{selectedLocation?.name || (rows.filter((row) => row.on_hand > 0 || row.reserved > 0).map((row) => row.location_name).join(', ') || 'No stock')}</TableCell>
-                  <TableCell className="font-black">{onHand}</TableCell>
-                  <TableCell className="font-bold text-amber-700">{reserved}</TableCell>
-                  <TableCell className="font-black text-emmy-primary">{available}</TableCell>
-                  <TableCell>{item.serial_tracking ? 'Serial / IMEI' : 'Quantity'}</TableCell>
-                  <TableCell><Link href={`/modules/operations/inventory/${item.id}`} className="text-xs font-black text-emmy-primary hover:underline">Open details</Link></TableCell>
+                  <TableCell>
+                    {stocked.length === 0 ? <span className="text-xs text-slate-400">None</span> : (
+                      <div className="flex flex-wrap gap-1.5">{stocked.map((row) => <span key={row.location_id} className="whitespace-nowrap rounded-md bg-slate-100 px-2 py-1 text-xs text-slate-600">{row.location_name} <strong className={row.on_hand < 0 ? 'text-red-700' : 'text-slate-950'}>{row.on_hand}</strong></span>)}</div>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right font-black tabular-nums">{count.on_hand}</TableCell>
+                  <TableCell className="text-right font-bold tabular-nums text-amber-700">{count.reserved}</TableCell>
+                  <TableCell className="text-right font-black tabular-nums text-emmy-primary">{count.available}</TableCell>
+                  <TableCell>{item.is_active ? <LevelBadge available={count.available} reorderLevel={item.reorder_level} /> : <span className="text-xs text-slate-400">Archived</span>}</TableCell>
+                  <TableCell><Link href={`/modules/operations/inventory/${item.id}`} className="whitespace-nowrap text-xs font-black text-emmy-primary hover:underline">Open</Link></TableCell>
                 </TableRow>
               );
             })}
@@ -144,4 +175,13 @@ function TechnicalFields({ itemType }: { itemType: OrderItemType }) {
 
 function CheckField({ name, label }: { name: string; label: string }) { return <label className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm"><input type="checkbox" name={name} /> {label}</label>; }
 function Field({ label, children }: { label: string; children: React.ReactNode }) { return <label className="block"><span className="mb-1.5 block text-xs font-bold text-slate-600">{label}</span>{children}</label>; }
-function MiniStat({ label, value, help }: { label: string; value: number; help: string }) { return <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm"><div className="flex items-center gap-1.5"><span className="text-xs font-bold text-slate-500">{label}</span><HelpTip text={help} label={`About ${label}`} /></div><div className="mt-1 text-2xl font-black text-slate-950">{value}</div></div>; }
+function MiniStat({ label, value, help, active = false, onPick }: { label: string; value: number; help: string; active?: boolean; onPick?: () => void }) {
+  return (
+    <div className={`rounded-xl border bg-white px-4 py-3 shadow-sm ${active ? 'border-emmy-primary ring-2 ring-emmy-primary/20' : 'border-slate-200'}`}>
+      <div className="flex items-center gap-1.5"><span className="text-xs font-bold text-slate-500">{label}</span><HelpTip text={help} label={`About ${label}`} /></div>
+      {onPick
+        ? <button type="button" onClick={onPick} aria-pressed={active} className="mt-1 text-2xl font-black text-slate-950 underline decoration-slate-300 decoration-2 underline-offset-4 hover:text-emmy-primary">{value}</button>
+        : <div className="mt-1 text-2xl font-black text-slate-950">{value}</div>}
+    </div>
+  );
+}

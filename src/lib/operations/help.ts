@@ -18,6 +18,12 @@ export const OPERATIONS_NAV = [
     help: 'See what EmmyTech has at Sango, UI or In Transit, including reserved, available and individual serialized devices.',
   },
   {
+    key: 'stores',
+    href: '/modules/operations/stores',
+    label: 'Stores',
+    help: 'Add a new shop or storage place, rename it, or close one that is no longer used.',
+  },
+  {
     key: 'transfers',
     href: '/modules/operations/transfers',
     label: 'Transfers',

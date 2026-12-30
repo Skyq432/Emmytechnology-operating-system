@@ -5,6 +5,8 @@ import { getFinanceViewer } from '@/lib/finance/access';
 import { getInventoryRealCost } from '@/lib/finance/data';
 import type { SearchParams } from '@/lib/finance/filters';
 import { canSeeCost } from '@/lib/finance/permissions';
+import { hasCapability } from '@/lib/auth/roles';
+import { getItemStock } from '@/lib/operations/inventory-server';
 import { getInventoryItemDetail } from '@/lib/operations/sales-server';
 import type { InventoryRealCost } from '@/lib/finance/types';
 
@@ -12,6 +14,8 @@ export default async function InventoryItemPage({ params, searchParams }: { para
   const { id } = await params;
   const query = await searchParams;
   const [data, viewer] = await Promise.all([getInventoryItemDetail(id), getFinanceViewer()]);
+
+  const stock = await getItemStock(data.item);
 
   // Real cost (Finance) is private: only loaded, and only sent to the browser,
   // for the Supreme Administrator, Growth Lead and Sales Analyst. The database
@@ -24,6 +28,8 @@ export default async function InventoryItemPage({ params, searchParams }: { para
   return (
     <InventoryDetail
       {...data}
+      {...stock}
+      canManage={hasCapability(viewer?.role, 'operations.inventory.manage')}
       realCost={realCost ? (
         <>
           <div className="mb-3"><Notice params={query} /></div>

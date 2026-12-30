@@ -151,7 +151,7 @@ export default async function FinanceOverviewPage({ searchParams }: { searchPara
           value={naira(position.money_out_total)}
           tone="danger"
           icon={<CalendarRange className="h-4 w-4" />}
-          description={`Expenses ${naira(position.money_out.expenses)} · Suppliers ${naira(position.money_out.suppliers)} · Salaries ${naira(position.money_out.salaries)} in this period.`}
+          description={`Expenses ${naira(position.money_out.expenses)} · Suppliers ${naira(position.money_out.suppliers)} · Salaries ${naira(position.money_out.salaries)} · Ambassadors ${naira(position.money_out.ambassadors)} in this period.`}
         />
         <StatTile
           label="In all accounts now"

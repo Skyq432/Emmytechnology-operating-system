@@ -3,7 +3,8 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ActionButton, backPath, FormCard, Forms, Input, Note, Notice, PageHead, Section, Select, StatusPill, Two } from '@/components/finance/ui';
 import { financeFieldClass, financeLabelClass } from '@/components/finance/styles';
-import { addAdvanceAction, approvePayRunAction, createPayRunAction, markPayRunPaidAction, setPayProfileAction } from '../actions';
+import { StaffPayForm } from '@/components/finance/staff-pay-form';
+import { addAdvanceAction, approvePayRunAction, createPayRunAction, markPayRunPaidAction } from '../actions';
 import { requireFinancePage } from '@/lib/finance/access';
 import { getFinanceReference, getPayroll } from '@/lib/finance/data';
 import { formatDay } from '@/lib/finance/dates';
@@ -59,11 +60,41 @@ export default async function FinancePayrollPage({ searchParams }: { searchParam
   const run = data.run;
   const staff = ref.staff.filter((s) => s.role !== 'super_admin');
   const active = ref.accounts.filter((a) => a.active);
+  const profiles = data.profiles ?? [];
+  const editing = profiles.find((p) => p.user_id === first(params.edit));
+  const listPath = backPath('/modules/finance/payroll', { ...params, edit: undefined });
+  const editHref = (id: string) => `${listPath}${listPath.includes('?') ? '&' : '?'}edit=${id}`;
+  const history = (data.history ?? []).filter((h) => h.user_id === editing?.user_id);
 
   return (
     <div className="space-y-6">
       <PageHead title="Payroll" sub="Staff pay, salary advances and monthly salary runs · Supreme Administrator only" />
       <Notice params={params} />
+
+      {editing ? (
+        <div className="space-y-4">
+          <StaffPayForm key={editing.user_id} person={editing} history={history} thisMonth={thisMonth} back={listPath} editHref={editHref(editing.user_id)} />
+          <Section title={`${editing.name}: pay history`}>
+            <Table>
+              <TableHeader><TableRow><TableHead>From</TableHead><TableHead>What changed</TableHead><TableHead className="text-right">Salary</TableHead><TableHead className="text-right">Allowance</TableHead><TableHead className="text-right">Commission</TableHead><TableHead>Note</TableHead><TableHead>Saved by</TableHead></TableRow></TableHeader>
+              <TableBody>
+                {history.map((h, i) => (
+                  <TableRow key={`${h.at}-${i}`}>
+                    <TableCell className="whitespace-nowrap font-bold">{h.from <= '2000-01-01' ? 'Before records' : monthName(h.from)}</TableCell>
+                    <TableCell>{h.kind === 'increment' ? 'Increment' : h.kind === 'start' ? 'First pay' : 'Changed'}</TableCell>
+                    <TableCell className={mono}>{naira(h.salary)}</TableCell>
+                    <TableCell className={mono}>{naira(h.allowance)}</TableCell>
+                    <TableCell className="text-right">{h.commission_percent ? `${h.commission_percent}%` : '—'}</TableCell>
+                    <TableCell className="text-slate-500">{h.note}</TableCell>
+                    <TableCell className="whitespace-nowrap text-slate-500">{[h.by, formatDay(h.at.slice(0, 10))].filter(Boolean).join(' · ')}</TableCell>
+                  </TableRow>
+                ))}
+                {history.length === 0 ? <TableRow><TableCell colSpan={7} className="text-center text-slate-400">No pay set yet.</TableCell></TableRow> : null}
+              </TableBody>
+            </Table>
+          </Section>
+        </div>
+      ) : null}
 
       {run ? (
         <Section title={`${monthName(run.month)} salaries`}>
@@ -71,7 +102,7 @@ export default async function FinancePayrollPage({ searchParams }: { searchParam
             {run.status === 'draft' ? <span className="text-xs text-amber-800">Draft: figures update as sales and advances change. Approving locks them.</span> : null}
           </div>
           <Table>
-            <TableHeader><TableRow><TableHead>Staff</TableHead><TableHead className="text-right">Salary</TableHead><TableHead className="text-right">Allowance</TableHead><TableHead className="text-right">Commission</TableHead><TableHead className="text-right">Advance repayment</TableHead><TableHead className="text-right">Take-home</TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead>Staff</TableHead><TableHead className="text-right">Salary</TableHead><TableHead className="text-right">Allowance</TableHead><TableHead className="text-right">Commission</TableHead><TableHead className="text-right">Advance repayment</TableHead><TableHead className="text-right">Take-home</TableHead><TableHead>Pay into</TableHead></TableRow></TableHeader>
             <TableBody>
               {run.lines.map((l) => (
                 <TableRow key={l.user_id}>
@@ -81,6 +112,7 @@ export default async function FinancePayrollPage({ searchParams }: { searchParam
                   <TableCell className={mono}>{naira(l.commission)}{l.commission ? <span className="block text-[11px] text-slate-400">on {naira(l.sales)} sales</span> : null}</TableCell>
                   <TableCell className={mono}>{l.deduction ? `−${naira(l.deduction)}` : '—'}</TableCell>
                   <TableCell className={`${mono} font-bold`}>{naira(l.net)}</TableCell>
+                  <TableCell className="whitespace-nowrap"><Bank of={l} /></TableCell>
                 </TableRow>
               ))}
               <TableRow className="bg-surface-muted font-extrabold">
@@ -90,6 +122,7 @@ export default async function FinancePayrollPage({ searchParams }: { searchParam
                 <TableCell className={mono}>{naira(run.totals.commission)}</TableCell>
                 <TableCell className={mono}>{run.totals.deductions ? `−${naira(run.totals.deductions)}` : '—'}</TableCell>
                 <TableCell className={mono}>{naira(run.totals.net)}</TableCell>
+                <TableCell />
               </TableRow>
             </TableBody>
           </Table>
@@ -111,32 +144,29 @@ export default async function FinancePayrollPage({ searchParams }: { searchParam
 
       <Section title="All salary runs">{runsTable}</Section>
 
-      <Section title="Pay profiles">
+      <Section title="Staff pay" sub="Press Edit to change a name, account details or salary, or to give an increment.">
         <Table>
-          <TableHeader><TableRow><TableHead>Staff</TableHead><TableHead className="text-right">Salary</TableHead><TableHead className="text-right">Allowance</TableHead><TableHead className="text-right">Commission</TableHead><TableHead className="text-right">Advance still owed</TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>Staff</TableHead><TableHead>Pay into</TableHead><TableHead className="text-right">Salary</TableHead><TableHead className="text-right">Allowance</TableHead><TableHead className="text-right">Commission</TableHead><TableHead className="text-right">Advance still owed</TableHead><TableHead /></TableRow></TableHeader>
           <TableBody>
-            {(data.profiles ?? []).map((p) => (
-              <TableRow key={p.user_id}>
-                <TableCell>{p.name}</TableCell>
-                <TableCell className={mono}>{naira(p.salary)}</TableCell>
-                <TableCell className={mono}>{naira(p.allowance)}</TableCell>
+            {profiles.map((p) => (
+              <TableRow key={p.user_id} className={p.user_id === editing?.user_id ? 'bg-blue-50/60' : undefined}>
+                <TableCell>{p.name}<span className="block text-xs text-slate-400">{ROLE_LABELS[p.role] ?? p.role}</span></TableCell>
+                <TableCell className="whitespace-nowrap"><Bank of={p} /></TableCell>
+                <TableCell className={mono}>{p.has_pay ? naira(p.salary) : <span className="text-slate-400">Not set</span>}
+                  {p.next ? <span className="block text-[11px] font-bold text-emerald-700">{naira(p.next.salary)} from {monthName(p.next.from)}</span> : null}
+                </TableCell>
+                <TableCell className={mono}>{p.allowance ? naira(p.allowance) : '—'}</TableCell>
                 <TableCell className="text-right">{p.commission_percent ? `${p.commission_percent}% of their sales` : '—'}</TableCell>
                 <TableCell className={mono}>{p.advance_left ? naira(p.advance_left) : '—'}</TableCell>
+                <TableCell className="text-right"><a href={editHref(p.user_id)} aria-label={`Edit ${p.name}`} className="inline-flex h-8 items-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 no-underline hover:text-emmy-primary">Edit</a></TableCell>
               </TableRow>
             ))}
+            {profiles.length === 0 ? <TableRow><TableCell colSpan={7} className="text-center text-slate-400">No staff yet.</TableCell></TableRow> : null}
           </TableBody>
         </Table>
       </Section>
 
       <Forms>
-        <FormCard title="Set a staff member's pay" hint="Monthly. Commission is optional and zero unless you set it." action={setPayProfileAction} back={back} submit="Save pay">
-          <Select name="user" required>{staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select>
-          <Two>
-            <Input name="salary" type="number" min="0" step="0.01" placeholder="Salary ₦" required />
-            <Input name="allowance" type="number" min="0" step="0.01" placeholder="Allowance ₦" />
-          </Two>
-          <Input name="commission" type="number" min="0" max="20" step="0.5" placeholder="Commission % of their confirmed sales (optional)" />
-        </FormCard>
         <FormCard title="Give a salary advance" hint="Paid out now, taken back from salary each month until cleared." action={addAdvanceAction} back={back} submit="Save advance">
           <Select name="user" required>{staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select>
           <Two>
@@ -174,5 +204,15 @@ export default async function FinancePayrollPage({ searchParams }: { searchParam
         </Section>
       ) : null}
     </div>
+  );
+}
+
+function Bank({ of }: { of: { bank_name: string | null; account_number: string | null; account_name: string | null } }) {
+  if (!of.account_number && !of.bank_name) return <span className="text-xs text-slate-400">No account saved</span>;
+  return (
+    <span className="text-sm">
+      <span className="font-[family-name:var(--font-mono)] font-bold">{of.account_number ?? '—'}</span>
+      <span className="block text-xs text-slate-500">{[of.bank_name, of.account_name].filter(Boolean).join(' · ')}</span>
+    </span>
   );
 }

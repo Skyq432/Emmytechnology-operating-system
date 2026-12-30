@@ -4,8 +4,8 @@ import { financeRpc } from './rpc.ts';
 import { moneyInArgs, type MoneyInFilters } from './filters.ts';
 import type { Period } from './dates.ts';
 import type {
-  AccountStatement, AccountsOverview, Budgets, CashCounts, CostStatus, ExpensesResult, InventoryRealCost, ProductCosts, FinanceBranch, FinanceOverview, FinancePosition,
-  FinanceReference, MoneyInResult, MyPettyCash, Payables, Payroll, ProfitAndLoss, Receivables,
+  AccountStatement, AccountsOverview, Budgets, CashCounts, CostStatus, ExpensesResult, FinanceAmbassadors, InventoryRealCost, ProductCosts, FinanceBranch, FinanceOverview, FinancePosition,
+  FinanceReference, MoneyInResult, MyPettyCash, Payables, Payroll, ProfitAndLoss, Receivables, StockReceiptsWaiting,
 } from './types.ts';
 
 export const getFinanceBranches = () => financeRpc<FinanceBranch[]>('finance_branches');
@@ -32,6 +32,8 @@ export const getMyPettyCash = () => financeRpc<MyPettyCash>('finance_my_petty_ca
 export const getReceivables = (branchId: string | null) => financeRpc<Receivables>('finance_receivables', { p_branch_id: branchId });
 export const getPayables = () => financeRpc<Payables>('finance_payables');
 export const getPayroll = (month: string | null) => financeRpc<Payroll>('finance_payroll', { p_month: month });
+export const getFinanceAmbassadors = (period: Period) => financeRpc<FinanceAmbassadors>('finance_ambassadors', { p_from: period.from, p_to: period.to });
+export const getStockReceiptsWaiting = () => financeRpc<StockReceiptsWaiting>('finance_stock_receipts_waiting');
 export const getBudgets = (month: string) => financeRpc<Budgets>('finance_budgets', { p_month: month });
 export const getProfitAndLoss = (month: string) => financeRpc<ProfitAndLoss>('finance_profit_and_loss', { p_month: month });
 
