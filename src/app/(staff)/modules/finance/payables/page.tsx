@@ -23,9 +23,9 @@ export default async function FinancePayablesPage({ searchParams }: { searchPara
   const active = ref.accounts.filter((a) => a.active);
   const open = data.bills.filter((b) => b.left > 0);
   const status = (b: (typeof data.bills)[number]) =>
-    b.status === 'paid' ? <Badge variant="success">Paid</Badge>
-      : b.status === 'overdue' ? <Badge variant="danger">{b.days_late} days overdue</Badge>
-        : b.status === 'part_paid' ? <Badge variant="warning">Part paid</Badge> : <Badge variant="default">Not due yet</Badge>;
+    b.status === 'paid' ? <Badge variant="success" className="whitespace-nowrap">Paid</Badge>
+      : b.status === 'overdue' ? <Badge variant="danger" className="whitespace-nowrap">{b.days_late} days overdue</Badge>
+        : b.status === 'part_paid' ? <Badge variant="warning" className="whitespace-nowrap">Part paid</Badge> : <Badge variant="default" className="whitespace-nowrap">Not due yet</Badge>;
 
   return (
     <div className="space-y-6">

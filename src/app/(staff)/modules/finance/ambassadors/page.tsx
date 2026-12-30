@@ -11,7 +11,7 @@ import { first, type SearchParams } from '@/lib/finance/filters';
 import { lagosDateTimeLabel, naira } from '@/lib/finance/format';
 import { getFinancePeriod } from '@/lib/finance/period-source';
 
-const mono = 'text-right font-[family-name:var(--font-mono)] tabular-nums';
+const mono = 'text-right font-[family-name:var(--font-mono)] tabular-nums whitespace-nowrap';
 const KIND = { commission: ['Commission', 'default'], bonus: ['Bonus', 'warning'], payment: ['Payment', 'success'] } as const;
 
 export default async function FinanceAmbassadorsPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
@@ -70,7 +70,7 @@ export default async function FinanceAmbassadorsPage({ searchParams }: { searchP
                 <TableCell className={mono}>{naira(p.bonuses)}</TableCell>
                 <TableCell className={mono}>{naira(p.paid)}</TableCell>
                 <TableCell className={`${mono} font-bold`}>{naira(p.balance)}
-                  {Math.abs(p.balance - p.worked_out) >= 1 ? <span className="mt-1 block font-sans text-[11px] font-bold text-amber-700">Check: earned minus paid is {naira(p.worked_out)}</span> : null}
+                  {Math.abs(p.balance - p.worked_out) >= 1 ? <span className="ml-auto mt-1 block max-w-40 whitespace-normal font-sans text-[11px] font-bold text-amber-700">Check: earned minus paid is {naira(p.worked_out)}</span> : null}
                 </TableCell>
                 {data.can_manage ? <TableCell className="text-right">{p.balance > 0 ? <a href={`${back}${back.includes('?') ? '&' : '?'}pay=${p.id}`} aria-label={`Pay ${p.name}`} className="inline-flex h-8 items-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 no-underline hover:text-emmy-primary">Pay</a> : null}</TableCell> : null}
               </TableRow>

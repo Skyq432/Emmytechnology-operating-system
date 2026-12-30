@@ -16,7 +16,7 @@ const ROLE_LABELS: Record<string, string> = {
   front_desk: 'Front Desk', operations_lead: 'Operations Lead', technician: 'Technician', sales_analyst: 'Sales Analyst',
 };
 const monthName = (m: string) => new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${m.slice(0, 7)}-01T00:00:00Z`));
-const mono = 'text-right font-[family-name:var(--font-mono)] tabular-nums';
+const mono = 'text-right font-[family-name:var(--font-mono)] tabular-nums whitespace-nowrap';
 
 export default async function FinancePayrollPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   await requireFinancePage('payroll');

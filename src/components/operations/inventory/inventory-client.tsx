@@ -135,7 +135,7 @@ export function InventoryClient({ items, locations, suppliers, canManage, asOf, 
       ) : (
         <Table>
           <TableHeader>
-            <TableRow><TableHead>SKU</TableHead><TableHead>Item</TableHead><TableHead>Type</TableHead><TableHead>{location === 'all' ? 'In each store' : 'Store'}</TableHead><TableHead className="text-right">On hand</TableHead><TableHead className="text-right">Reserved</TableHead><TableHead className="text-right">Available</TableHead><TableHead>Level</TableHead><TableHead /></TableRow>
+            <TableRow><TableHead>SKU</TableHead><TableHead>Item</TableHead><TableHead className="px-2.5">Type</TableHead><TableHead>{location === 'all' ? 'In each store' : 'Store'}</TableHead><TableHead className="px-2.5 text-right">On hand</TableHead><TableHead className="px-2.5 text-right">Reserved</TableHead><TableHead className="px-2.5 text-right">Available</TableHead><TableHead className="px-2.5">Level</TableHead><TableHead className="pl-2.5" /></TableRow>
           </TableHeader>
           <TableBody>
             {filtered.map(({ item, places, count }) => {
@@ -144,17 +144,17 @@ export function InventoryClient({ items, locations, suppliers, canManage, asOf, 
                 <TableRow key={item.id}>
                   <TableCell className="whitespace-nowrap font-black"><Link href={`/modules/operations/inventory/${item.id}`} className="text-emmy-primary hover:underline">{item.sku}</Link></TableCell>
                   <TableCell><div className="font-bold text-slate-800">{item.name}</div><div className="mt-1 text-xs text-slate-400">{[item.brand, item.model, item.serial_tracking ? 'Serial / IMEI' : null].filter(Boolean).join(' · ') || '—'}</div></TableCell>
-                  <TableCell className="capitalize text-slate-600">{item.item_type || 'other'}</TableCell>
+                  <TableCell className="px-2.5 capitalize text-slate-600">{item.item_type || 'other'}</TableCell>
                   <TableCell>
                     {stocked.length === 0 ? <span className="text-xs text-slate-400">None</span> : (
                       <div className="flex flex-wrap gap-1.5">{stocked.map((row) => <span key={row.location_id} className="whitespace-nowrap rounded-md bg-slate-100 px-2 py-1 text-xs text-slate-600">{row.location_name} <strong className={row.on_hand < 0 ? 'text-red-700' : 'text-slate-950'}>{row.on_hand}</strong></span>)}</div>
                     )}
                   </TableCell>
-                  <TableCell className="text-right font-black tabular-nums">{count.on_hand}</TableCell>
-                  <TableCell className="text-right font-bold tabular-nums text-amber-700">{count.reserved}</TableCell>
-                  <TableCell className="text-right font-black tabular-nums text-emmy-primary">{count.available}</TableCell>
-                  <TableCell>{item.is_active ? <LevelBadge available={count.available} reorderLevel={item.reorder_level} /> : <span className="text-xs text-slate-400">Archived</span>}</TableCell>
-                  <TableCell><Link href={`/modules/operations/inventory/${item.id}`} className="whitespace-nowrap text-xs font-black text-emmy-primary hover:underline">Open</Link></TableCell>
+                  <TableCell className="px-2.5 text-right font-black tabular-nums">{count.on_hand}</TableCell>
+                  <TableCell className="px-2.5 text-right font-bold tabular-nums text-amber-700">{count.reserved}</TableCell>
+                  <TableCell className="px-2.5 text-right font-black tabular-nums text-emmy-primary">{count.available}</TableCell>
+                  <TableCell className="px-2.5">{item.is_active ? <LevelBadge available={count.available} reorderLevel={item.reorder_level} /> : <span className="text-xs text-slate-400">Archived</span>}</TableCell>
+                  <TableCell className="pl-2.5"><Link href={`/modules/operations/inventory/${item.id}`} className="whitespace-nowrap text-xs font-black text-emmy-primary hover:underline">Open</Link></TableCell>
                 </TableRow>
               );
             })}

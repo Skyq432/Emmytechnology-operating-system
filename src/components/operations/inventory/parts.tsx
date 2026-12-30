@@ -16,7 +16,7 @@ export function Field({ label, hint, className = '', children }: { label: string
 
 export function LevelBadge({ available, reorderLevel }: { available: number; reorderLevel: number }) {
   const level = stockLevel(available, reorderLevel);
-  if (level === 'out') return <Badge variant="danger">Out of stock</Badge>;
-  if (level === 'low') return <Badge variant="warning">Low</Badge>;
-  return <Badge variant="success">In stock</Badge>;
+  if (level === 'out') return <Badge variant="danger" className="whitespace-nowrap">Out of stock</Badge>;
+  if (level === 'low') return <Badge variant="warning" className="whitespace-nowrap">Low</Badge>;
+  return <Badge variant="success" className="whitespace-nowrap">In stock</Badge>;
 }
