@@ -158,10 +158,6 @@ export default function AmbassadorDetailPage() {
   const [commissionEnabled, setCommissionEnabled] = useState(true);
   const [addingConversion, setAddingConversion] = useState(false);
 
-  const [showPayout, setShowPayout] = useState(false);
-  const [payoutAmount, setPayoutAmount] = useState('');
-  const [payoutNotes, setPayoutNotes] = useState('');
-  const [processingPayout, setProcessingPayout] = useState(false);
 
   const [showBonus, setShowBonus] = useState(false);
   const [bonusAmount, setBonusAmount] = useState('');
@@ -479,38 +475,6 @@ export default function AmbassadorDetailPage() {
     }
   };
 
-  const handlePayout = async () => {
-    if (!payoutAmount) return;
-    setProcessingPayout(true);
-
-    try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      if (!session?.user) throw new Error('Not authenticated');
-
-      const { error } = await supabase.rpc('process_payout', {
-        p_admin_id: session.user.id,
-        p_ambassador_id: ambassadorId,
-        p_points_paid: 0,
-        p_amount: parseFloat(payoutAmount),
-        p_notes: payoutNotes || null,
-      });
-
-      if (error) throw error;
-
-      setPayoutAmount('');
-      setPayoutNotes('');
-      setShowPayout(false);
-      fetchData();
-    } catch (err: any) {
-      alert(err.message);
-    } finally {
-      setProcessingPayout(false);
-    }
-  };
-
   const handleAddBonus = async () => {
     if (!bonusAmount) return;
 
@@ -636,9 +600,6 @@ export default function AmbassadorDetailPage() {
         </Button>
         <Button onClick={() => setShowAddConversion(true)} variant="outline" className="gap-2 rounded-xl">
           <Plus className="h-4 w-4" /> Add Conversion
-        </Button>
-        <Button onClick={() => setShowPayout(true)} variant="outline" className="gap-2 rounded-xl">
-          <Send className="h-4 w-4" /> Send Payout
         </Button>
         <Button onClick={() => setShowBonus(true)} variant="outline" className="gap-2 rounded-xl">
           <Gift className="h-4 w-4" /> Add Bonus
@@ -973,6 +934,7 @@ export default function AmbassadorDetailPage() {
           <Card className="rounded-3xl border-0 shadow-sm">
             <CardHeader>
               <CardTitle>Payout History</CardTitle>
+              <p className="mt-1 text-sm text-slate-500">Ambassadors are paid in Finance, on the Ambassadors page, so every payment also leaves the right account.</p>
             </CardHeader>
             <CardContent className="p-0">
               {payouts.length === 0 ? (
@@ -1145,36 +1107,6 @@ export default function AmbassadorDetailPage() {
             >
               Cancel
             </Button>
-          </div>
-        </Modal>
-      )}
-
-      {showPayout && (
-        <Modal title="Send Payout">
-          <div className="rounded-xl border border-blue-100 bg-blue-50 p-3 text-sm text-blue-700">
-            Current available balance: <strong>{formatCurrency(ambassador.available_balance)}</strong>
-          </div>
-
-          <Input
-            type="number"
-            step="0.01"
-            min="0"
-            placeholder="Payout amount"
-            value={payoutAmount}
-            onChange={(e) => setPayoutAmount(e.target.value)}
-          />
-
-          <Textarea
-            placeholder="Payout note optional"
-            value={payoutNotes}
-            onChange={(e) => setPayoutNotes(e.target.value)}
-          />
-
-          <div className="flex gap-2">
-            <Button onClick={handlePayout} disabled={processingPayout || !payoutAmount}>
-              {processingPayout ? 'Processing...' : 'Send Payout'}
-            </Button>
-            <Button variant="ghost" onClick={() => setShowPayout(false)}>Cancel</Button>
           </div>
         </Modal>
       )}

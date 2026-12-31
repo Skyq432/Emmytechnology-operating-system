@@ -16,10 +16,12 @@ import { ActionResult } from '@/components/ui/alert';
 import { StepProgress } from '@/components/ui/step-progress';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table';
 import { IdentityPicker } from '@/components/shared/identity-picker';
+import { splitRepairsByPeriod, type RepairPeriod } from '@/lib/operations/repair-period';
 import type { OperationsIdentitySummary, OperationsRepair } from '@/lib/operations/types';
 
 const initialState: SalesActionState = { success: false, message: '' };
 const money = (value: number) => `₦${Number(value || 0).toLocaleString('en-NG',{maximumFractionDigits:0})}`;
+const received = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Africa/Lagos' });
 const STEPS = ['Customer', 'Device & Repair Card', 'Repair work'];
 const STEP_ORDER: Step[] = ['customer', 'device', 'work'];
 const DRAFT_KEY = 'emmytech-repair-intake-draft';
@@ -56,13 +58,18 @@ function getServerDraftSnapshot() {
   return null;
 }
 
-export function RepairsClient({ repairs, availableCards }: { repairs: OperationsRepair[]; availableCards: RepairCardOption[] }) {
+export function RepairsClient({ repairs: allRepairs, availableCards, range }: { repairs: OperationsRepair[]; availableCards: RepairCardOption[]; range: RepairPeriod }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [state, action, pending] = useActionState(createRepairAction, initialState);
   const [showCreate, setShowCreate] = useState(false);
   const [step, setStep] = useState<Step>('customer');
   const [search, setSearch] = useState('');
+  // The dates come from the Operations time frame above the page. A repair left from an
+  // earlier month must not simply disappear, so what falls outside is counted and one tap away.
+  const [anyDate, setAnyDate] = useState(false);
+  const period = useMemo(() => splitRepairsByPeriod(allRepairs, range), [allRepairs, range]);
+  const repairs = anyDate ? allRepairs : period.inside;
   const [statusFilter, setStatusFilter] = useState<RepairStatus | 'all' | 'uncollected'>(() => {
     const fromUrl = searchParams.get('status');
     if (fromUrl === 'uncollected') return 'uncollected';
@@ -158,15 +165,16 @@ export function RepairsClient({ repairs, availableCards }: { repairs: Operations
     return counts;
   }, [repairs]);
 
-  const filtered = useMemo(() => {
+  const { filtered, outsideCount } = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return repairs.filter((r) => {
+    const matches = (r: OperationsRepair) => {
       if (statusFilter === 'uncollected' && (r.status === 'collected' || r.status === 'cancelled')) return false;
       else if (statusFilter !== 'all' && statusFilter !== 'uncollected' && r.status !== statusFilter) return false;
       if (!q) return true;
       return [r.repair_code,r.customer_name,r.customer_phone,r.brand,r.model,r.serial_or_imei,r.fault_reported].filter(Boolean).join(' ').toLowerCase().includes(q);
-    });
-  }, [repairs,search,statusFilter]);
+    };
+    return { filtered: repairs.filter(matches), outsideCount: period.outside.filter(matches).length };
+  }, [repairs, period, search, statusFilter]);
 
   function chooseIdentity(identity: OperationsIdentitySummary | null) {
     if (!identity) {
@@ -308,6 +316,13 @@ export function RepairsClient({ repairs, availableCards }: { repairs: Operations
 
     <div className="mb-3 flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm"><Search className="h-4 w-4 text-slate-400" /><input value={search} onChange={(e)=>setSearch(e.target.value)} className="w-full bg-transparent text-sm outline-none" placeholder="Search repair, customer, device, serial or fault..." /></div>
 
+    <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500" aria-live="polite">
+      <span>{anyDate ? <>Showing repairs from <strong className="text-slate-700">every date</strong>.</> : <>Showing repairs received in <strong className="text-slate-700">{range.shortLabel}</strong>.</>}</span>
+      {anyDate
+        ? <button type="button" onClick={() => setAnyDate(false)} className="font-bold text-emmy-primary hover:underline">Go back to the chosen dates</button>
+        : outsideCount > 0 && <button type="button" onClick={() => setAnyDate(true)} className="font-bold text-emmy-primary hover:underline">{outsideCount} more from other dates. Show them</button>}
+    </div>
+
     {filtered.length === 0 ? (
       <div className="rounded-xl border border-slate-200 bg-white py-16 text-center shadow-sm">
         <Wrench className="mx-auto h-8 w-8 text-slate-300" />
@@ -316,12 +331,13 @@ export function RepairsClient({ repairs, availableCards }: { repairs: Operations
     ) : (
       <Table>
         <TableHeader>
-          <TableRow><TableHead>Job</TableHead><TableHead>Customer</TableHead><TableHead>Device</TableHead><TableHead>Fault</TableHead><TableHead>Status</TableHead><TableHead>Charged</TableHead><TableHead>Profit</TableHead></TableRow>
+          <TableRow><TableHead>Job</TableHead><TableHead>Received</TableHead><TableHead>Customer</TableHead><TableHead>Device</TableHead><TableHead>Fault</TableHead><TableHead>Status</TableHead><TableHead>Charged</TableHead><TableHead>Profit</TableHead></TableRow>
         </TableHeader>
         <TableBody>
           {filtered.map((r) => (
             <TableRow key={r.id}>
               <TableCell className="font-black"><Link href={`/modules/operations/repairs/${r.id}`} className="text-emmy-primary hover:underline">{r.repair_code}</Link></TableCell>
+              <TableCell className="whitespace-nowrap text-slate-600">{received.format(new Date(r.received_at))}</TableCell>
               <TableCell><div className="font-bold text-slate-800">{r.customer_name || 'Unknown'}</div><div className="mt-1 text-xs text-slate-400">{r.customer_phone || '—'}</div></TableCell>
               <TableCell className="text-slate-600">{[r.brand,r.model].filter(Boolean).join(' ') || r.device_type || '—'}</TableCell>
               <TableCell className="max-w-xs truncate text-slate-600">{r.fault_reported}</TableCell>

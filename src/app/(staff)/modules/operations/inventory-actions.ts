@@ -1,7 +1,9 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { addInventoryStock, createInventoryItemWithOpeningStock } from '@/lib/operations/inventory-server';
+import {
+  adjustStock, createInventoryItemWithOpeningStock, receiveStock, saveStore, setInventoryItemActive, setStoreActive, settleSoldItem, updateInventoryItem, updateInventoryUnit,
+} from '@/lib/operations/inventory-server';
 import { updateInventoryCommercialPricing } from '@/lib/operations/sales-server';
 import { getRelevantSpecFields, ORDER_ITEM_BOOLEAN_SPEC_KEYS, type OrderItemType } from '@/lib/operations/sales-model';
 
@@ -61,31 +63,74 @@ export async function createInventoryItemEnhancedAction(
   return { success: result.success, message: result.message };
 }
 
-export async function addInventoryStockAction(
-  _previousState: InventoryActionState,
-  formData: FormData,
-): Promise<InventoryActionState> {
-  const inventoryItemId = String(formData.get('inventory_item_id') || '');
-  const locationId = String(formData.get('location_id') || '');
-  const quantity = Number(formData.get('quantity') || 0);
-  if (!inventoryItemId || !locationId) return fail('Choose an inventory item and location.');
-  if (quantity <= 0) return fail('Quantity must be greater than zero.');
-  const result = await addInventoryStock({
-    inventoryItemId,
-    locationId,
-    quantity,
-    unitCost: String(formData.get('unit_cost') || '') ? Number(formData.get('unit_cost')) : null,
-    supplierId: String(formData.get('supplier_id') || '') || null,
-    note: String(formData.get('note') || ''),
-  });
+const text = (formData: FormData, key: string) => String(formData.get(key) || '').trim();
+const optionalNumber = (formData: FormData, key: string) => (text(formData, key) ? Math.max(0, Number(text(formData, key))) : null);
+
+/** Anything that shows a stock count or a store name is refreshed together, so no screen keeps an old number. */
+function refreshed(result: InventoryActionState): InventoryActionState {
   if (result.success) {
-    revalidatePath('/modules/operations');
-    revalidatePath('/modules/operations/inventory');
-    revalidatePath(`/modules/operations/inventory/${inventoryItemId}`);
+    revalidatePath('/modules/operations', 'layout');
+    revalidatePath('/modules/sales', 'layout');
+    revalidatePath('/modules/finance/payables');
   }
   return { success: result.success, message: result.message };
 }
 
+export async function addInventoryStockAction(_previousState: InventoryActionState, formData: FormData): Promise<InventoryActionState> {
+  const inventoryItemId = text(formData, 'inventory_item_id');
+  const locationId = text(formData, 'location_id');
+  const quantity = Number(formData.get('quantity') || 0);
+  if (!inventoryItemId || !locationId) return fail('Choose the store.');
+  if (!Number.isInteger(quantity) || quantity <= 0) return fail('Enter how many, as a whole number.');
+  return refreshed(await receiveStock({
+    inventoryItemId, locationId, quantity, unitCost: optionalNumber(formData, 'unit_cost'), supplierId: text(formData, 'supplier_id') || null,
+    note: text(formData, 'note'), payment: text(formData, 'payment') || null,
+  }));
+}
+
+export async function adjustInventoryStockAction(_previousState: InventoryActionState, formData: FormData): Promise<InventoryActionState> {
+  const raw = text(formData, 'quantity');
+  const quantity = Number(raw);
+  if (!raw || !Number.isInteger(quantity) || quantity < 0) return fail('Enter how many, as a whole number.');
+  return refreshed(await adjustStock({
+    inventoryItemId: text(formData, 'inventory_item_id'), locationId: text(formData, 'location_id'), kind: text(formData, 'kind'), quantity, reason: text(formData, 'reason'),
+  }));
+}
+
+export async function updateInventoryItemAction(_previousState: InventoryActionState, formData: FormData): Promise<InventoryActionState> {
+  return refreshed(await updateInventoryItem({
+    inventoryItemId: text(formData, 'inventory_item_id'), name: text(formData, 'name'), itemType: text(formData, 'item_type'), brand: text(formData, 'brand'),
+    model: text(formData, 'model'), category: text(formData, 'category'), condition: text(formData, 'condition'), unit: text(formData, 'unit'),
+    reorderLevel: Number(formData.get('reorder_level') || 0), unitCost: optionalNumber(formData, 'default_unit_cost'),
+    supplierId: text(formData, 'preferred_supplier_id') || null, description: text(formData, 'description'),
+  }));
+}
+
+export async function setInventoryItemActiveAction(_previousState: InventoryActionState, formData: FormData): Promise<InventoryActionState> {
+  return refreshed(await setInventoryItemActive(text(formData, 'inventory_item_id'), text(formData, 'active') === '1'));
+}
+
+export async function updateInventoryUnitAction(_previousState: InventoryActionState, formData: FormData): Promise<InventoryActionState> {
+  return refreshed(await updateInventoryUnit({
+    unitId: text(formData, 'unit_id'), status: text(formData, 'status'), locationId: text(formData, 'location_id'), condition: text(formData, 'condition'), note: text(formData, 'note'),
+  }));
+}
+
+export async function saveStoreAction(_previousState: InventoryActionState, formData: FormData): Promise<InventoryActionState> {
+  return refreshed(await saveStore({ locationId: text(formData, 'location_id') || null, name: text(formData, 'name'), type: text(formData, 'type') }));
+}
+
+export async function setStoreActiveAction(_previousState: InventoryActionState, formData: FormData): Promise<InventoryActionState> {
+  return refreshed(await setStoreActive(text(formData, 'location_id'), text(formData, 'active') === '1'));
+}
+
+export async function settleSoldItemAction(_previousState: InventoryActionState, formData: FormData): Promise<InventoryActionState> {
+  const fromStock = text(formData, 'from_stock') === '1';
+  if (fromStock && !text(formData, 'inventory_item_id')) return fail('Choose the stock item.');
+  return refreshed(await settleSoldItem({
+    orderItemId: text(formData, 'order_item_id'), inventoryItemId: fromStock ? text(formData, 'inventory_item_id') : null, locationId: fromStock ? text(formData, 'location_id') || null : null,
+  }));
+}
 
 export async function updateInventoryCommercialPricingAction(
   _previousState: InventoryActionState,

@@ -1,10 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useActionState, useState } from 'react';
+import { Fragment, useActionState, useState } from 'react';
 import { ArrowLeft, Smartphone } from 'lucide-react';
 import { createInventoryUnitAction, type SalesActionState } from '@/app/(staff)/modules/operations/sales-actions';
-import { addInventoryStockAction, updateInventoryCommercialPricingAction, type InventoryActionState } from '@/app/(staff)/modules/operations/inventory-actions';
+import { updateInventoryCommercialPricingAction, type InventoryActionState } from '@/app/(staff)/modules/operations/inventory-actions';
 import { HelpTip } from '@/components/ui/help-tip';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
@@ -12,13 +12,19 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Alert, ActionResult } from '@/components/ui/alert';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table';
+import type { StockHistory } from '@/lib/operations/inventory-server';
+import type { StockBalance } from '@/lib/operations/stock';
+import { DeviceEdit, canEditDevice } from './device-edit';
+import { ItemEdit } from './item-edit';
+import { ItemHistory } from './item-history';
+import { AddStock, StockByStore } from './item-stock';
+import { Field, money } from './parts';
 import type { OperationsInventoryItem, OperationsInventoryUnit, OperationsLocation, OperationsSupplier } from '@/lib/operations/types';
 
 const initialSales: SalesActionState = { success: false, message: '' };
 const initialInventory: InventoryActionState = { success: false, message: '' };
-const money = (value: number | null | undefined) => value == null ? '—' : `₦${Number(value).toLocaleString('en-NG', { maximumFractionDigits: 0 })}`;
 
-export function InventoryDetail({ item, units, locations, suppliers, minimumGrossMarginPercent, websiteProduct, realCost }: {
+export function InventoryDetail({ item, units, locations, suppliers, minimumGrossMarginPercent, websiteProduct, realCost, balances, history, canManage }: {
   item: OperationsInventoryItem;
   units: OperationsInventoryUnit[];
   locations: OperationsLocation[];
@@ -27,9 +33,14 @@ export function InventoryDetail({ item, units, locations, suppliers, minimumGros
   websiteProduct: { id: string; name: string; price: number | null; sale_price: number | null; status: string | null } | null;
   /** Finance Real cost box, rendered on the server only for people who may see real cost. */
   realCost?: React.ReactNode;
+  balances: StockBalance[];
+  history: StockHistory;
+  /** May change stock and items. Everyone else only looks. */
+  canManage: boolean;
 }) {
   const [unitState, unitAction, unitPending] = useActionState(createInventoryUnitAction, initialSales);
-  const [stockState, stockAction, stockPending] = useActionState(addInventoryStockAction, initialInventory);
+  const [editing, setEditing] = useState(false);
+  const [deviceId, setDeviceId] = useState<string | null>(null);
   const [pricingState, pricingAction, pricingPending] = useActionState(updateInventoryCommercialPricingAction, initialInventory);
   const [standardPrice, setStandardPrice] = useState(Number(item.default_selling_price || 0));
   const [discountPercent, setDiscountPercent] = useState(Number(item.salesperson_discount_limit_percent || 0));
@@ -48,15 +59,20 @@ export function InventoryDetail({ item, units, locations, suppliers, minimumGros
     <Link href="/modules/operations/inventory" className="mb-4 inline-flex items-center gap-2 text-sm font-bold text-slate-500 hover:text-emmy-primary"><ArrowLeft className="h-4 w-4" /> Back to inventory</Link>
     <div className="mb-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="flex flex-col justify-between gap-4 md:flex-row md:items-start">
-        <div><div className="flex items-center gap-2"><h1 className="text-2xl font-black text-emmy-primary">{item.name}</h1><HelpTip text="SKU identifies the item type. Serial/IMEI is only for items you choose to track one physical unit at a time." label="About inventory identity" /></div><p className="mt-1 text-sm font-bold text-slate-500">{item.sku}{item.brand ? ` · ${item.brand}` : ''}{item.model ? ` · ${item.model}` : ''}</p><p className="mt-2 text-sm capitalize text-slate-500">{item.item_type || 'other'} · {item.serial_tracking ? 'Serial / IMEI tracking' : 'Quantity tracking'}</p></div>
-        <div className="grid gap-2 sm:grid-cols-3"><Info label="Condition" value={item.default_condition || '—'} /><Info label="Base price" value={money(item.default_unit_cost)} /><Info label="Selling price" value={money(item.default_selling_price)} /></div>
+        <div><div className="flex items-center gap-2"><h1 className="text-2xl font-black text-emmy-primary">{item.name}</h1><HelpTip text="SKU identifies the item type. Serial/IMEI is only for items you choose to track one physical unit at a time." label="About inventory identity" /></div><p className="mt-1 text-sm font-bold text-slate-500">{item.sku}{item.brand ? ` · ${item.brand}` : ''}{item.model ? ` · ${item.model}` : ''}</p><p className="mt-2 text-sm capitalize text-slate-500">{item.item_type || 'other'} · {item.serial_tracking ? 'Serial / IMEI tracking' : 'Quantity tracking'}</p>{item.is_active ? null : <Badge variant="outline" className="mt-2">Archived</Badge>}</div>
+        <div className="grid gap-2 sm:grid-cols-3"><Info label="Condition" value={item.default_condition || '—'} /><Info label="Base price" value={money(item.default_unit_cost)} /><Info label="Selling price" value={money(item.default_selling_price)} />{canManage ? <Button type="button" variant="outline" onClick={() => setEditing((open) => !open)} className="sm:col-span-3">{editing ? 'Close editing' : 'Edit item'}</Button> : null}</div>
       </div>
       {specEntries.length > 0 && <div className="mt-5 border-t border-slate-100 pt-4"><p className="mb-3 text-xs font-black uppercase tracking-wide text-slate-400">Technical details</p><div className="flex flex-wrap gap-2">{specEntries.map(([key,value]) => <span key={key} className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600"><strong className="capitalize text-slate-800">{key.replaceAll('_',' ')}:</strong> {String(value)}</span>)}</div></div>}
     </div>
 
+    {canManage && editing ? <ItemEdit item={item} suppliers={suppliers} /> : null}
+
+    <StockByStore item={item} balances={balances} canManage={canManage} />
+    {canManage && !item.serial_tracking && item.is_active ? <AddStock item={item} locations={locations} suppliers={suppliers} /> : null}
+
     {realCost}
 
-    <form action={pricingAction} className="mb-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+    {canManage ? <form action={pricingAction} className="mb-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
       <input type="hidden" name="inventory_item_id" value={item.id} />
       <div className="flex flex-col justify-between gap-2 md:flex-row md:items-start"><div><h2 className="text-sm font-black text-slate-900">Commercial pricing</h2><p className="mt-1 text-xs text-slate-500">Set the normal selling price and the two controls that determine the lowest price Sales may use.</p></div><HelpTip text="The lowest allowed price is whichever is higher: the salesperson discount floor or the minimum gross-margin floor." label="About commercial pricing" /></div>
       {websiteMismatch ? <Alert variant="warning" className="mt-4"><strong>Website price differs.</strong> Website: {money(websitePrice)} · Inventory standard: {money(standardPrice)} · Difference: {money(Math.abs(websitePrice-standardPrice))}. Prices are not changed automatically.</Alert> : websiteProduct && websitePrice > 0 ? <Alert variant="success" className="mt-4">Website price {money(websitePrice)} matches the inventory standard price.</Alert> : null}
@@ -68,10 +84,10 @@ export function InventoryDetail({ item, units, locations, suppliers, minimumGros
       <div className="mt-4 grid gap-3 sm:grid-cols-3"><Info label="Discount floor" value={standardPrice > 0 ? money(discountFloor) : '—'} /><Info label="Margin floor" value={cost > 0 ? money(marginFloor) : 'Set base price'} /><Info label="Lowest allowed price" value={standardPrice > 0 ? money(lowestPrice) : '—'} /></div>
       <ActionResult state={pricingState} className="mt-3" />
       <Button type="submit" disabled={pricingPending} className="mt-4">{pricingPending ? 'Saving...' : 'Save commercial pricing'}</Button>
-    </form>
+    </form> : null}
 
     {item.serial_tracking ? <>
-      <form action={unitAction} className="mb-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+      {canManage && item.is_active ? <form action={unitAction} className="mb-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="mb-4 flex items-center gap-2"><h2 className="text-sm font-black text-slate-900">Add individual device</h2><HelpTip text="Use this when each device must be individually traceable. Enter a Serial number or IMEI." label="About serialized units" /></div>
         <input type="hidden" name="inventory_item_id" value={item.id} />
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -83,45 +99,37 @@ export function InventoryDetail({ item, units, locations, suppliers, minimumGros
         </div>
         <ActionResult state={unitState} className="mt-3" />
         <Button type="submit" disabled={unitPending} className="mt-4">{unitPending ? 'Adding...' : 'Add device'}</Button>
-      </form>
+      </form> : null}
 
-      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+      <section className="mb-5 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="border-b border-slate-100 px-5 py-4"><h2 className="text-sm font-black text-slate-900">Individual devices</h2><p className="mt-1 text-xs text-slate-500">{units.length} device{units.length === 1 ? '' : 's'} recorded</p></div>
         {units.length === 0 ? <div className="py-14 text-center"><Smartphone className="mx-auto h-8 w-8 text-slate-300" /><p className="mt-3 text-sm font-bold text-slate-700">No serial or IMEI recorded yet</p></div> : (
           <Table>
             <TableHeader>
-              <TableRow><TableHead>Serial / IMEI</TableHead><TableHead>Condition</TableHead><TableHead>Location</TableHead><TableHead>Status</TableHead><TableHead>Supplier</TableHead><TableHead>Base price</TableHead></TableRow>
+              <TableRow><TableHead>Serial / IMEI</TableHead><TableHead>Condition</TableHead><TableHead>Location</TableHead><TableHead>Status</TableHead><TableHead>Supplier</TableHead><TableHead>Base price</TableHead>{canManage ? <TableHead /> : null}</TableRow>
             </TableHeader>
             <TableBody>
               {units.map((u) => (
-                <TableRow key={u.id}>
+                <Fragment key={u.id}><TableRow>
                   <TableCell><div className="font-black text-emmy-primary">{u.serial_number || u.imei_1 || u.imei_2}</div></TableCell>
                   <TableCell className="text-slate-600">{u.condition || '—'}</TableCell>
                   <TableCell className="text-slate-600">{u.location?.name || '—'}</TableCell>
                   <TableCell><Badge className="capitalize">{u.status.replaceAll('_',' ')}</Badge></TableCell>
                   <TableCell className="text-slate-600">{u.supplier?.name || '—'}</TableCell>
                   <TableCell className="font-bold text-slate-800">{money(u.unit_cost)}</TableCell>
+                  {canManage ? <TableCell className="text-right">{canEditDevice(u.status) ? <button type="button" onClick={() => setDeviceId(deviceId === u.id ? null : u.id)} className="text-xs font-black text-emmy-primary hover:underline">{deviceId === u.id ? 'Close' : 'Change'}</button> : null}</TableCell> : null}
                 </TableRow>
+                {canManage && deviceId === u.id ? <TableRow><TableCell colSpan={7}><DeviceEdit unit={u} locations={locations} /></TableCell></TableRow> : null}
+                </Fragment>
               ))}
             </TableBody>
           </Table>
         )}
       </section>
-    </> : <form action={stockAction} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="flex items-center gap-2"><h2 className="text-sm font-black text-slate-900">Add stock</h2><HelpTip text="Use this whenever more identical units arrive. Quantity stock increases at the selected location." label="About adding stock" /></div>
-      <input type="hidden" name="inventory_item_id" value={item.id} />
-      <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <Field label="Location"><Select name="location_id" required defaultValue=""><option value="">Choose location</option>{locations.filter((l) => l.code !== 'TRANSIT').map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</Select></Field>
-        <Field label="Quantity"><Input name="quantity" type="number" min="1" required /></Field>
-        <Field label="Unit base price"><Input name="unit_cost" type="number" min="0" defaultValue={item.default_unit_cost ?? ''} /></Field>
-        <Field label="Supplier"><Select name="supplier_id" defaultValue={item.preferred_supplier_id || ''}><option value="">No supplier selected</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select></Field>
-        <div className="md:col-span-2 xl:col-span-4"><Field label="Reason / note"><Input name="note" placeholder="New stock received" /></Field></div>
-      </div>
-      <ActionResult state={stockState} className="mt-3" />
-      <Button type="submit" disabled={stockPending} className="mt-4">{stockPending ? 'Adding stock...' : 'Add stock'}</Button>
-    </form>}
+    </> : null}
+
+    <ItemHistory history={history} />
   </div>;
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) { return <label className="block"><span className="mb-1.5 block text-xs font-bold text-slate-600">{label}</span>{children}</label>; }
 function Info({ label, value }: { label: string; value: string }) { return <div className="min-w-[130px] rounded-lg bg-slate-50 px-3 py-2"><div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{label}</div><div className="mt-1 text-sm font-black text-slate-800">{value}</div></div>; }

@@ -23,6 +23,7 @@ import {
   getRelevantSpecFields, getOrderItemTypeLabel, ORDER_ITEM_TYPES, type OrderItemType,
   ORDER_ITEM_SPEC_LABELS as SPEC_LABELS, ORDER_ITEM_BOOLEAN_SPEC_KEYS as BOOLEAN_SPEC_KEYS,
 } from '@/lib/operations/sales-model';
+import { stockLike } from '@/lib/operations/stock';
 import { cn } from '@/lib/utils';
 
 const initialState: SalesActionState = { success: false, message: '' };
@@ -185,6 +186,8 @@ export function DirectSaleWorkspace({ inventory, availability, units, actor }: {
   const serviceSpecFields = useMemo(() => getRelevantSpecFields(serviceType), [serviceType]);
   const itemUnits = useMemo(() => units.filter((unit) => unit.inventory_item_id === selectedItemId), [units, selectedItemId]);
   const itemAvailability = useMemo(() => availability.filter((row) => row.inventory_item_id === selectedItemId && Number(row.available) > 0), [availability, selectedItemId]);
+  // A typed name that is really a stock item: selling it as typed would leave the stock count wrong.
+  const typedStock = useMemo(() => (mode === 'service' ? stockLike(inventory, serviceName) : []), [mode, inventory, serviceName]);
   const total = lines.reduce((sum, line) => sum + Number(line.finalUnitPrice || 0) * line.quantity, 0);
   // A usable game code prices every stock line at the standard price less the game's shop discount.
   const codePercent = gameCode?.usable ? Number(gameCode.percent || 0) : 0;
@@ -328,6 +331,16 @@ export function DirectSaleWorkspace({ inventory, availability, units, actor }: {
             <Input type="number" min="1" value={qty} onChange={(e) => setQty(Number(e.target.value))} />
             <Input value={exceptionReason} onChange={(e) => setExceptionReason(e.target.value)} className="md:col-span-2" placeholder="Admin pricing exception reason (if needed)" />
           </div>
+          {typedStock.length > 0 ? (
+            <Alert variant="warning" className="mt-3">
+              <p>Is this something in stock? Pick it here so the count goes down.</p>
+              <div className="mt-2 flex flex-wrap gap-2">{typedStock.map((item) => (
+                <button key={item.id} type="button" onClick={() => { setMode('stock'); setSelectedItemId(item.id); setSelectedUnitId(''); setSelectedLocationId(''); setPrice(servicePrice); setServiceName(''); }} className="rounded-lg bg-white px-3 py-1.5 text-xs font-black text-emmy-primary shadow-sm hover:underline">
+                  {item.name} · {item.serial_tracking ? units.filter((unit) => unit.inventory_item_id === item.id).length : availability.filter((row) => row.inventory_item_id === item.id).reduce((sum, row) => sum + Number(row.available), 0)} available
+                </button>
+              ))}</div>
+            </Alert>
+          ) : null}
           {serviceSpecFields.length > 0 && (
             <div className="mt-4 border-t border-slate-100 pt-4">
               <p className="mb-3 text-xs font-black uppercase tracking-wide text-slate-500">{getOrderItemTypeLabel(serviceType)} details</p>

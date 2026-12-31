@@ -1,13 +1,14 @@
 // [MERGE] Finance · Payables: supplier bills (stock now, pay later) and other money owed.
+import Link from 'next/link';
 import { Card } from '@/components/ui/card';
 import { StatGrid, StatTile } from '@/components/ui/stat-tile';
 import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { BreakdownCard } from '@/components/finance/breakdown';
-import { backPath, Field, FormCard, Forms, Input, Note, Notice, PageHead, Section, Select, Two } from '@/components/finance/ui';
-import { addSupplierBillAction, paySupplierBillAction } from '../actions';
+import { ActionButton, backPath, Field, FormCard, Forms, Input, Note, Notice, PageHead, Section, Select, Two } from '@/components/finance/ui';
+import { addSupplierBillAction, dismissStockReceiptAction, finishStockReceiptAction, paySupplierBillAction } from '../actions';
 import { requireFinancePage } from '@/lib/finance/access';
-import { getFinanceReference, getPayables } from '@/lib/finance/data';
+import { getFinanceReference, getPayables, getStockReceiptsWaiting } from '@/lib/finance/data';
 import { addDays, formatDay } from '@/lib/finance/dates';
 import type { SearchParams } from '@/lib/finance/filters';
 import { BILL_LINE_ROWS, naira } from '@/lib/finance/format';
@@ -17,13 +18,14 @@ export default async function FinancePayablesPage({ searchParams }: { searchPara
   await requireFinancePage('payables');
   const params = await searchParams;
   const back = backPath('/modules/finance/payables', params);
-  const [ref, data] = await Promise.all([getFinanceReference(), getPayables()]);
+  const [ref, data, waiting] = await Promise.all([getFinanceReference(), getPayables(), getStockReceiptsWaiting()]);
   const manage = ref.can_manage;
+  const active = ref.accounts.filter((a) => a.active);
   const open = data.bills.filter((b) => b.left > 0);
   const status = (b: (typeof data.bills)[number]) =>
-    b.status === 'paid' ? <Badge variant="success">Paid</Badge>
-      : b.status === 'overdue' ? <Badge variant="danger">{b.days_late} days overdue</Badge>
-        : b.status === 'part_paid' ? <Badge variant="warning">Part paid</Badge> : <Badge variant="default">Not due yet</Badge>;
+    b.status === 'paid' ? <Badge variant="success" className="whitespace-nowrap">Paid</Badge>
+      : b.status === 'overdue' ? <Badge variant="danger" className="whitespace-nowrap">{b.days_late} days overdue</Badge>
+        : b.status === 'part_paid' ? <Badge variant="warning" className="whitespace-nowrap">Part paid</Badge> : <Badge variant="default" className="whitespace-nowrap">Not due yet</Badge>;
 
   return (
     <div className="space-y-6">
@@ -36,6 +38,39 @@ export default async function FinancePayablesPage({ searchParams }: { searchPara
         <StatTile label="Overdue" value={naira(data.overdue)} tone="danger" description="Past the agreed payment date." />
         <StatTile label="Other payables" value={naira(data.other_total)} tone="purple" description="Ambassador payouts, commissions and Spin Wheel cash-outs not yet paid." />
       </StatGrid>
+
+      {waiting.rows.length > 0 ? (
+        <Section title="Stock taken from suppliers: price needed" sub={waiting.can_finish ? 'Operations received this stock. Add the invoice and what EmmyTech really paid for each one, and the bill is made for you.' : 'Operations received this stock. The Supreme Administrator adds the real price, and it then becomes a bill.'}>
+          <div className="grid gap-3">
+            {waiting.rows.map((w) => (
+              <Card key={w.id} className="p-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-extrabold text-slate-950">{w.quantity} × {w.item} <span className="font-normal text-slate-400">{w.sku}</span></p>
+                    <p className="mt-0.5 text-xs text-slate-500">{[w.supplier, `into ${w.store}`, formatDay(w.received_on), w.by ? `by ${w.by}` : null, w.note].filter(Boolean).join(' · ')}</p>
+                  </div>
+                  <Badge variant={w.payment === 'paid' ? 'success' : 'warning'}>{w.payment === 'paid' ? 'Already paid' : 'We owe for this'}</Badge>
+                </div>
+                {waiting.can_finish ? (
+                  <div className="mt-3 flex flex-wrap items-end gap-2">
+                    <form action={finishStockReceiptAction} className="flex flex-wrap items-end gap-2">
+                      <input type="hidden" name="_back" value={back} />
+                      <input type="hidden" name="receipt" value={w.id} />
+                      <Field label="Invoice number"><Input name="ref" maxLength={60} placeholder="Optional" /></Field>
+                      <Field label="Real cost of each ₦"><Input name="unit_cost" type="number" min="0.01" step="0.01" required /></Field>
+                      {w.payment === 'paid'
+                        ? <Field label="Paid from"><Select name="account" required defaultValue=""><option value="" disabled>Choose account…</option>{active.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</Select></Field>
+                        : <Field label="Pay by"><Input name="due_date" type="date" defaultValue={addDays(ref.today, 30)} required /></Field>}
+                      <button type="submit" className="h-10 rounded-xl bg-emmy-primary px-5 text-sm font-semibold text-white hover:bg-emmy-primary-light">Save bill</button>
+                    </form>
+                    <ActionButton action={dismissStockReceiptAction} back={back} fields={{ receipt: w.id }} label="No bill needed" />
+                  </div>
+                ) : null}
+              </Card>
+            ))}
+          </div>
+        </Section>
+      ) : null}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <BreakdownCard title="Owed by supplier" total={data.owed} empty="Nothing owed to suppliers."
@@ -57,7 +92,7 @@ export default async function FinancePayablesPage({ searchParams }: { searchPara
               );
             })}
           </dl>
-          <div className="mt-4"><Note>These are paid out from Marketing. Finance shows them so the full picture is here.</Note></div>
+          <div className="mt-4"><Note>Pay ambassadors on the <Link href="/modules/finance/ambassadors" className="font-bold">Ambassadors</Link> page. Spin Wheel cash-outs are still paid from Marketing.</Note></div>
         </Card>
       </div>
 
@@ -87,7 +122,7 @@ export default async function FinancePayablesPage({ searchParams }: { searchPara
                 <Input name="amount" type="number" min="1" step="0.01" placeholder="Amount ₦" required />
                 <Input name="date" type="date" defaultValue={ref.today} max={ref.today} required />
               </Two>
-              <Field label="Paid from"><Select name="account" required>{ref.accounts.filter((a) => a.active).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</Select></Field>
+              <Field label="Paid from"><Select name="account" required>{active.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</Select></Field>
             </FormCard>
           ) : null}
         </Forms>

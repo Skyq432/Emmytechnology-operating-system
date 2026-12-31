@@ -86,6 +86,7 @@ export const OPERATIONS_NAV_KEYS = [
   'orders',
   'products',
   'inventory',
+  'stores',
   'transfers',
   'suppliers',
   'repairs',

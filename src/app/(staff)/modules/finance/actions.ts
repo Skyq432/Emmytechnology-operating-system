@@ -10,8 +10,8 @@ import { BILL_LINE_ROWS } from '@/lib/finance/format';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-function backTo(fd: FormData): string {
-  const back = String(fd.get('_back') ?? '');
+function backTo(fd: FormData, key = '_back'): string {
+  const back = String(fd.get(key) ?? '');
   const allowed = back.startsWith('/modules/finance') || back.startsWith('/modules/operations/inventory/');
   return allowed && !back.includes('//') ? back : '/modules/finance';
 }
@@ -42,7 +42,8 @@ async function run(fd: FormData, ok: string, work: () => Promise<unknown>) {
     target = withMessage(backTo(fd), 'ok', ok);
   } catch (error) {
     const known = error instanceof FinanceDataError || error instanceof ReceiptError;
-    target = withMessage(backTo(fd), 'error', known ? (error as Error).message : 'Something went wrong. Try again.');
+    // A form that opens on its own link (like Edit pay) comes back open, with what was typed.
+    target = withMessage(backTo(fd, fd.has('_back_error') ? '_back_error' : '_back'), 'error', known ? (error as Error).message : 'Something went wrong. Try again.');
   }
   redirect(target);
 }
@@ -128,6 +129,8 @@ export async function addCategoryAction(fd: FormData) {
 }
 
 // ── Payables ────────────────────────────────────────────────────────
+// Sent as a real list. JSON.stringify here made the database receive one piece of text
+// instead of a list, so every bill was refused with "Add at least one item".
 function billLines(fd: FormData) {
   const lines: Array<{ product_id: string | null; name: string | null; quantity: number | null; unit_cost: number | null }> = [];
   for (let i = 1; i <= BILL_LINE_ROWS; i += 1) {
@@ -140,7 +143,7 @@ function billLines(fd: FormData) {
 export async function addSupplierBillAction(fd: FormData) {
   await run(fd, 'Supplier bill saved. Its item costs are now on the cost list.', () => financeRpc('finance_add_supplier_bill', {
     p_supplier_id: uuid(fd, 'supplier'), p_new_supplier_name: text(fd, 'new_supplier'), p_ref: text(fd, 'ref'),
-    p_bill_date: day(fd, 'bill_date'), p_due_date: day(fd, 'due_date'), p_lines: JSON.stringify(billLines(fd)), p_note: text(fd, 'note'),
+    p_bill_date: day(fd, 'bill_date'), p_due_date: day(fd, 'due_date'), p_lines: billLines(fd), p_note: text(fd, 'note'),
   }));
 }
 
@@ -150,11 +153,30 @@ export async function paySupplierBillAction(fd: FormData) {
   }));
 }
 
+export async function finishStockReceiptAction(fd: FormData) {
+  await run(fd, 'Price saved. The supplier bill has been made for you.', () => financeRpc('finance_finish_stock_receipt', {
+    p_receipt_id: uuid(fd, 'receipt'), p_ref: text(fd, 'ref'), p_unit_cost: money(fd, 'unit_cost'), p_due_date: day(fd, 'due_date'), p_account_id: uuid(fd, 'account'),
+  }));
+}
+
+export async function dismissStockReceiptAction(fd: FormData) {
+  await run(fd, 'Removed from the list. The stock itself was not changed.', () => financeRpc('finance_dismiss_stock_receipt', { p_receipt_id: uuid(fd, 'receipt') }));
+}
+
+// ── Ambassadors ─────────────────────────────────────────────────────
+export async function payAmbassadorAction(fd: FormData) {
+  await run(fd, 'Ambassador paid. It is now money out of that account.', () => financeRpc('finance_pay_ambassador', {
+    p_ambassador_id: uuid(fd, 'ambassador'), p_amount: money(fd, 'amount'), p_date: day(fd, 'date'), p_account_id: uuid(fd, 'account'), p_note: text(fd, 'note'),
+  }));
+}
+
 // ── Payroll (Supreme Administrator only; enforced in the database) ──
-export async function setPayProfileAction(fd: FormData) {
-  await run(fd, 'Pay saved', () => financeRpc('finance_set_pay_profile', {
-    p_user_id: uuid(fd, 'user'), p_salary: money(fd, 'salary') ?? 0, p_allowance: money(fd, 'allowance') ?? 0,
-    p_commission_percent: money(fd, 'commission') ?? 0,
+export async function saveStaffPayAction(fd: FormData) {
+  await run(fd, `${text(fd, 'name') ?? 'Staff member'}: saved`, () => financeRpc('finance_save_staff_pay', {
+    p_user_id: uuid(fd, 'user'), p_full_name: text(fd, 'name'), p_bank_name: text(fd, 'bank_name'), p_account_number: text(fd, 'account_number'),
+    p_account_name: text(fd, 'account_name'), p_salary: money(fd, 'salary'), p_allowance: money(fd, 'allowance') ?? 0,
+    p_commission_percent: money(fd, 'commission') ?? 0, p_increment: money(fd, 'increment'), p_increment_is_percent: text(fd, 'increment_type') === 'percent',
+    p_from_month: month(fd, 'from_month'), p_note: text(fd, 'note'),
   }));
 }
 
