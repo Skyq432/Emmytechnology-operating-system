@@ -1,7 +1,7 @@
 import { cache } from 'react';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase-server';
-import { canAccessModule, isInternalRole, type InternalRole, type ModuleSlug } from '@/lib/auth/roles';
+import { apiModuleDenial, canAccessModule, isInternalRole, type InternalRole, type ModuleSlug } from '@/lib/auth/roles';
 
 // A single request commonly calls requireInternalUser/requireSalesActor/requireStaffCapability
 // more than once (once per data loader) — each previously re-ran auth.getUser() plus a users
@@ -42,4 +42,11 @@ export async function requireModuleAccess(module: ModuleSlug) {
   const context = await requireInternalUser();
   if (!canAccessModule(context.role, module)) redirect('/');
   return context;
+}
+
+// For API routes. requireModuleAccess redirects, which suits pages but not fetch() callers,
+// and a layout's check never runs for a route under /api, so each route must call this itself.
+export async function denyModuleApiAccess(module: ModuleSlug) {
+  const { user, profile } = await getCachedAuthContext();
+  return apiModuleDenial(Boolean(user), profile?.role, module);
 }

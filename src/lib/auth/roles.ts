@@ -267,3 +267,14 @@ export function roleLabel(role: string | null | undefined): string {
   if (role in ROLE_LABELS) return ROLE_LABELS[role as EmmyRole];
   return role.replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
+
+export type ApiDenial = { status: 401 | 403; error: string };
+
+/** Why an API caller may not use a module's data, or null when they may. */
+export function apiModuleDenial(signedIn: boolean, role: string | null | undefined, module: ModuleSlug): ApiDenial | null {
+  if (!signedIn) return { status: 401, error: 'Your session has ended. Sign in to EmmyTech OS again.' };
+  if (!isInternalRole(role) || !canAccessModule(role, module)) {
+    return { status: 403, error: 'You do not have access to this part of EmmyTech OS.' };
+  }
+  return null;
+}
