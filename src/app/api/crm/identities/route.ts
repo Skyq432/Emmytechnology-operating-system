@@ -1,4 +1,8 @@
 import { NextResponse } from "next/server";
+import { denyModuleApiAccess } from "@/lib/auth/server";
+
+// Customer records: never let the browser or Netlify keep a copy to hand to someone else.
+const noStore = { "Cache-Control": "private, no-store", "Netlify-CDN-Cache-Control": "no-store" };
 
 const stageNames: Record<number, string> = {
   1: "Awareness",
@@ -342,6 +346,9 @@ function triggerForStage(stage: number, ctx: Pick<Context, "webRows" | "interest
 }
 
 export async function GET() {
+  const denied = await denyModuleApiAccess("crm");
+  if (denied) return NextResponse.json({ error: denied.error }, { status: denied.status, headers: noStore });
+
   const url = process.env.SUPABASE_URL?.trim();
   const key = process.env.SUPABASE_SECRET_KEY?.trim();
 
@@ -1111,7 +1118,7 @@ export async function GET() {
         generatedTasks: taskInserts.length,
         ownershipRecords: crmOwnership.length + ownershipUpserts.length,
       },
-    });
+    }, { headers: noStore });
   } catch (error) {
     return NextResponse.json({ error: "Unable to build CRM identities from the EmmyTech backend", detail: error instanceof Error ? error.message : String(error) }, { status: 500 });
   }

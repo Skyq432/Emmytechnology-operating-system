@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { denyModuleApiAccess } from "@/lib/auth/server";
 
 const stageSlugs: Record<number, string> = {
   1: "awareness",
@@ -99,6 +100,9 @@ function addMinutes(date: Date, minutes: number) {
 
 export async function POST(request: Request) {
   try {
+    const denied = await denyModuleApiAccess("crm");
+    if (denied) return NextResponse.json({ error: denied.error }, { status: denied.status });
+
     const body = (await request.json()) as Record<string, unknown>;
     const action = String(body.action ?? "");
     const identityId = String(body.identityId ?? "").trim();
